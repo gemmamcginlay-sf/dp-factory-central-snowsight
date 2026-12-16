@@ -1,0 +1,96 @@
+# Example: a landing source, an FDP model's source, a contracted BDP model that ref()s FDP and a shared BDP, tests
+# carrying their DQ rule ids, legacy parity tests and a unit test. Every <...> comes from the estate file,
+# analysis/dq_rules.yaml, design/mapping.yaml or the legacy view's columns.
+version: 2
+sources:
+- name: landing                                  # the AIM-V landing (or, once a source is ready, the lake): read by fdp/ only
+  database: <LEGACY_DATABASE>
+  schema: <LANDING_SCHEMA>
+  tables:
+  - name: <LANDING_TABLE>
+- name: legacy
+  database: <LEGACY_DATABASE>
+  schema: <CONSUMER_SCHEMA>                       # one of legacy.consumer_schemas
+  meta:
+    legacy: true
+  description: Hop 1 consumer views (virtualised Teradata). Used for lineage and legacy parity tests only.
+  tables:
+  - name: <LEGACY_VIEW>
+models:
+- name: <entity>_daily                            # domain BDP (models/bdp/<domain>/): what consumers read
+  description: 'One row per <grain> per business date. Reads fdp_<source>_<entity> and the shared BDP dim_<entity>.'
+  config:
+    contract:
+      enforced: true
+  columns:
+  - name: business_date
+    data_type: date
+    description: Business date of the row (from the estate's batch clock, never the wall clock).
+    data_tests:
+    - not_null: {config: {meta: {dq_id: DQ-02}}}
+  - name: <entity>_sk
+    data_type: varchar
+    description: 'Surrogate key: <source_system>-<source id>.'
+    data_tests:
+    - not_null: {config: {meta: {dq_id: DQ-03}}}
+    - relationships:                             # to the shared BDP, in the same project
+        to: ref('dim_<entity>')
+        field: <entity>_sk
+        config: {meta: {dq_id: DQ-06}}
+  - name: <amount column>
+    data_type: "number(18,2)"                   # always quote a precision (a flow mapping splits on the comma) and never write bare `number`: it becomes NUMBER(38,0) and truncates decimals
+    description: <what the amount is, its currency and sign>.
+  - name: <audience_column>                      # chosen at gate 02; drives row access
+    data_type: varchar
+    description: <what the audience column means>; drives row access.
+    data_tests:
+    - accepted_values:
+        values: [<values found in section 02>]
+        config: {severity: error, meta: {dq_id: DQ-04}}
+  - name: <tokenised_column>
+    data_type: varchar
+    description: <what it holds> (masked by the tag-based policy).
+    meta:
+      pii_type: <classification category confirmed at gate 02>
+  data_tests:
+  - dpf_unique_combination:
+      columns: [business_date, <entity>_sk]
+      config: {meta: {dq_id: DQ-05}}
+  - matches_legacy_rowcount:
+      legacy: "{{ source('legacy', '<LEGACY_VIEW>') }}"
+      date_column: business_date
+      legacy_date_column: <LEGACY_DATE_COLUMN>
+      config: {tags: [legacy_parity], severity: error}
+  - matches_legacy_measure:
+      legacy: "{{ source('legacy', '<LEGACY_VIEW>') }}"
+      date_column: business_date
+      legacy_date_column: <LEGACY_DATE_COLUMN>
+      measure: count(distinct <customer column>)
+      legacy_measure: count(distinct <LEGACY_CUSTOMER_COLUMN>)
+      config: {tags: [legacy_parity], severity: error}
+  - matches_legacy_rows:
+      legacy: "{{ source('legacy', '<LEGACY_VIEW>') }}"
+      keys: {business_date: <LEGACY_DATE_COLUMN>, <entity>_source_id: <LEGACY_KEY_COLUMN>}
+      columns: {<audience_column>: <LEGACY_AUDIENCE_COLUMN>, <amount column>: <LEGACY_AMOUNT_COLUMN>}
+      amount_columns: [<amount column>]
+      config: {tags: [legacy_parity], severity: error, warn_if: '>0', error_if: '>0'}
+  - legacy_has_no_duplicate_keys:            # only when section 02 found legacy duplicates (known defect)
+      legacy: "{{ source('legacy', '<LEGACY_VIEW>') }}"
+      legacy_keys: [<LEGACY_DATE_COLUMN>, <LEGACY_KEY_COLUMN>]
+      config: {tags: [legacy_parity, known_legacy_defect], severity: warn}
+unit_tests:
+- name: <rule_id>_<what_it_proves>
+  description: 'Legacy rule <rule id>: <the input that breaks a naive implementation> -> <expected>.'
+  model: <bdp model>
+  overrides:
+    macros: {is_incremental: false}          # required on incremental models (dbt 1.9), or the test does not parse
+  given:
+  - input: ref('fdp_<source>_<entity>')
+    rows:                                    # synthetic values only; each fits the source column's length (fixtures are cast to it)
+    - {<column>: '<edge-case value>'}
+  - input: ref('dim_<entity>')
+    rows:
+    - {<column>: '<value>'}
+  expect:
+    rows:
+    - {<column>: <expected value>}

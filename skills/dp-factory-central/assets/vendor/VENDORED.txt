@@ -1,0 +1,2 @@
+mermaid.min.js: Mermaid 10.9.6 (MIT, https://mermaid.js.org), unmodified; its licence notices are inside the file.
+Inlined into each run report (render_report.py) so the report draws its diagrams with no network access.

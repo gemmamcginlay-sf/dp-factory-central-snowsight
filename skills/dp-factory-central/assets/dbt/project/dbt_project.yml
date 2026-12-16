@@ -1,0 +1,102 @@
+# dp-factory-central dbt project template: the estate's ONE project (FDP, BDP, use-case BDPs, facades for testing).
+# In <framework.central.run_dir>/dbt/. Created by the first product run; every later run extends it. Never recreate it.
+# A run adds its sources under fdp/<source>/, its shared BDPs under bdp/shared/, its domain's BDPs under bdp/<domain>/,
+# use cases under use_case/<domain>/<use case>/ and facades under facade/<domain>/, and one folder block per new domain
+# below (bdp, use_case and facade), with that domain's locations.
+name: <central name lower>_dp
+version: 1.0.0
+config-version: 2
+profile: dpf
+model-paths: [models]
+test-paths: [tests]
+macro-paths: [macros]
+seed-paths: [seeds]
+
+flags:
+  enable_iceberg_materializations: true                     # needed on dbt 1.9 for table_format: iceberg; harmless otherwise
+
+vars:
+  # the estate's batch clock and calendar (estate profile roles.business_date_clock and roles.calendar)
+  dpf_clock_object: <estate profile business_date_clock.object>
+  dpf_clock_date_column: <business_date_clock.columns.business_date>
+  dpf_clock_status_column: <business_date_clock.columns.status>
+  dpf_clock_closed_value: <business_date_clock.closed_value>
+  dpf_calendar_object: <estate profile calendar.object>
+  dpf_calendar_date_column: <calendar.columns.date>
+  dpf_calendar_business_day_column: <calendar.columns.is_business_day>
+  dpf_governance: <governance.mode>                           # apply sets tags; analyse and off set none
+  dpf_tag_schema: <governance.schema>                         # the PII and object tags: <factory db>.GOVERNANCE, or the schema of governance.use.pii_tag
+  dpf_data_product: <CENTRAL NAME>                            # overridden per domain folder below (+meta.data_product)
+  dpf_mask_layers: [BDP]                                      # masking-driving tags on the BDP tables consumers read; views inherit
+  dpf_owner_FDP: <framework.central.owner>
+  dpf_owner_BDP: <framework.central.owner>                    # shared BDPs; each domain folder sets meta.owner
+  dpf_owner_FACADE: <migration team>
+
+# Each folder builds in its location (prereqs.py show): <loc.KEY.database>.<loc.KEY.schema>. Domain locations are
+# resolved per domain (<loc.bdp@SHARED.*> for shared BDPs, <loc.bdp@<DOMAIN>.*> for a domain's), so each domain's
+# schemas can be granted to that domain only.
+models:
+  <central name lower>_dp:
+    +post-hook: ["{{ dpf_apply_tags() }}"]
+    +copy_grants: true
+    +persist_docs: {relation: true, columns: true}           # descriptions become Snowflake comments
+    fdp:                                                      # one folder per source: fdp/<source>/
+      +database: <loc.fdp.database>
+      +schema: <loc.fdp.schema>
+      +meta: {layer: FDP}
+      +query_tag: dpf;layer=FDP                               # cost attribution per layer (and per domain below)
+      +materialized: incremental
+      +incremental_strategy: delete+insert
+      +table_format: <storage.central.table_format>              # default (standard table) or iceberg (storage: in the estate file)
+      +external_volume: <storage.central.external_volume>        # iceberg only: the organisation's volume; delete the line for default
+      +iceberg_version: <storage.central.iceberg_version>        # iceberg only, dbt 1.12+: 2 or 3; delete the line otherwise
+      +on_schema_change: append_new_columns
+      +access: protected                                      # read by bdp/ only; reports never read FDP
+    bdp:                                                      # business data products: what reports, use cases and the semantic view read
+      +meta: {layer: BDP}
+      +materialized: incremental
+      +incremental_strategy: delete+insert
+      +table_format: <storage.domain.table_format>
+      +external_volume: <storage.domain.external_volume>
+      +iceberg_version: <storage.domain.iceberg_version>
+      +on_schema_change: fail                                 # a column change is a gate decision, not a silent add
+      +contract: {enforced: true}
+      +access: public
+      shared:                                                 # shared BDPs: sources combined, keys across systems, conformed dimensions, shared facts
+        +database: <loc.bdp@SHARED.database>
+        +schema: <loc.bdp@SHARED.schema>
+        +meta: {layer: BDP, domain: SHARED, owner: <framework.central.owner>}
+        +query_tag: dpf;domain=SHARED;layer=BDP
+      <domain lower>:                                         # one block per domain: that domain's BDPs
+        +database: <loc.bdp@<DOMAIN>.database>
+        +schema: <loc.bdp@<DOMAIN>.schema>
+        +meta: {layer: BDP, domain: <DOMAIN>, owner: <domain team>, data_product: <PRODUCT>}
+        +query_tag: dpf;domain=<DOMAIN>;layer=BDP
+    use_case:                                                 # use_case/<domain>/<use case>/uc_<name>.sql, read BDP only
+      +meta: {layer: UC}
+      +materialized: view
+      <domain lower>:
+        +database: <loc.uc@<DOMAIN>.database>
+        +schema: <loc.uc@<DOMAIN>.schema>
+        +meta: {layer: UC, domain: <DOMAIN>}
+        +query_tag: dpf;domain=<DOMAIN>;layer=UC
+    facade:                                                   # for testing: legacy shape rebuilt from BDP for the parity tests
+      +meta: {layer: FACADE, purpose: testing}                # soft rule: no BI is built on it (no exposures, no BI grants by default)
+      +tags: [facade]                                         # not legacy_parity: the main build (--exclude tag:legacy_parity) must still build the facades
+      +materialized: view
+      <domain lower>:
+        +database: <loc.facade@<DOMAIN>.database>
+        +schema: <loc.facade@<DOMAIN>.schema>
+        +meta: {layer: FACADE, domain: <DOMAIN>, purpose: testing}
+        +query_tag: dpf;domain=<DOMAIN>;layer=FACADE
+
+seeds:
+  <central name lower>_dp:
+    +persist_docs: {relation: true, columns: true}
+
+data_tests:
+  <central name lower>_dp:
+    +store_failures: true                                     # failing keys/counts kept in the audit location
+    +database: <loc.audit.database>
+    +schema: <loc.audit.schema>
+    +severity: error

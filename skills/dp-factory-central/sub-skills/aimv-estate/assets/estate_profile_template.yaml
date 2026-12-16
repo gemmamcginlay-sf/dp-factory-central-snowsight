@@ -1,0 +1,61 @@
+# Estate profile: the `profile:` block of framework/estate.yaml (indent everything below under `profile:`). Built by
+# sub-skills/aimv-estate (DISCOVER) during /dp-factory-central setup and confirmed there,
+# read by every later section. Object and column names here are the only place estate-specific names live.
+profile_version: 1
+estate: <ESTATE NAME>
+virtualisation: <AIM for Virtualization (AIM-V) | Datometry Hyper-Q | other>
+database: <legacy.database>
+generated_sql_source: <stored | query_history>          # stored: generated SQL kept in roles.original_sql; query_history: runtime translation only
+exclude_databases_like: [<db>_CLONE%, <db>_RESTORE%]      # clones and sandboxes of the estate: never evidence
+
+batch_identity:
+  service_users: [<SERVICE USER>]                          # runs the legacy batch statement by statement
+  warehouses: [<WAREHOUSE>]
+  query_tag_pattern: "<e.g. aimv:job=<job>;bd=<business date>;client=BTEQ>"
+  query_tag_keys: {job: <key>, business_date: <key>}       # parse with regexp_substr(query_tag, '<key>=([^;]+)', 1, 1, 'e')
+  session_schema: <db>.<schema or null>                    # where emulated VOLATILE tables are created
+
+roles:                                                     # null + reason when an estate has no such record
+  original_sql:
+    object: <db.schema.table>
+    columns: {database: <col>, object: <col>, type: <col>, td_text: <col>, generated_text: <col>, captured_at: <col>}
+  statement_log:
+    object: <db.schema.table>
+    columns: {job: <col>, business_date: <col>, step: <col>, td_text: <col>, generated_text: <col>, rows: <col>,
+              error: <col>, query_id: <col>, logged_at: <col>}
+  job_log:
+    object: <db.schema.table>
+    columns: {job: <col>, business_date: <col>, status: <col>, statements: <col>, rows: <col>, error: <col>,
+                          started_at: <col>, ended_at: <col>}
+              status_values: {success: <e.g. SUCCESS>, warning: <value or null>, failed: <e.g. FAILED>, running: <value or null>}
+              status_values_source: <observed | assumed: from the batch scripts or the user (empty log)>
+  business_date_clock:
+    object: <db.schema.table>
+    columns: {business_date: <col>, status: <col>, day_no: <col or null>}
+    closed_value: <e.g. CLOSED>
+    open_value: <e.g. OPEN>
+  calendar:
+    object: <db.schema.table or null>
+    columns: {date: <col>, is_business_day: <col>, is_month_end: <col>}
+  batch_scripts:
+    kind: <table | stage | files>
+    location: <db.schema.table | @stage/path | repo path>
+  load_history:                                            # null + reason when feeds arrive by insert, not COPY / Snowpipe
+    object: <SNOWFLAKE.ACCOUNT_USAGE.COPY_HISTORY or an estate load log>
+    columns: {table: <col>, schema: <col>, loaded_at: <col>, rows: <col>, status: <col>}
+  deployment_log:                                          # redeploys of the estate: sets the history baseline (setup step 3)
+    object: <db.schema.table or null>
+    columns: {object: <col>, deployed_at: <col>, action: <col or null>}
+  file_manifest:                                           # landing files per feed and business date: feed arrival, delivery counts
+    object: <db.schema.table or null>
+    columns: {file_id: <col>, target_table: <col>, business_date: <col>, rows: <col or null>, received_at: <col or null>}
+
+translation_traits:                                        # counted on in-scope generated SQL (references/reading.md)
+  - {pattern: <name>, count: <n>, implies: <rule hop 2 must make explicit>}
+
+discovered:
+  on: <YYYY-MM-DD>
+  history_window: <baseline or the 30 days before it>
+  checks:
+    - {role: <role>, found_by: <snowflake-object-discovery | query_history | user>, check: <query summary>,
+       result: <summary>, confidence: <high | medium | low>}

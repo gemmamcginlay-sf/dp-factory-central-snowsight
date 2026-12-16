@@ -1,0 +1,29 @@
+dbt-snowflake-authoring (add-on skill)
+
+This skill contains material adapted from the dbt Labs agent skills:
+  Repository: https://github.com/dbt-labs/dbt-agent-skills
+  Commit:     b8facde20b7a (2026-10-21)
+  Licence:    Apache License 2.0 (see LICENSE-dbt-agent-skills)
+  Copyright:  dbt Labs, Inc.
+
+Adapted skills and files:
+  skills/dbt/skills/using-dbt-for-analytics-engineering/SKILL.md
+    references/planning-dbt-models.md, writing-data-tests.md, writing-documentation.md,
+    evaluating-impact-of-a-dbt-model-change.md, debugging-dbt-errors.md
+  skills/dbt/skills/adding-dbt-unit-test/SKILL.md
+    references/special-cases-incremental-model.md, special-cases-special-case-overrides.md,
+    special-cases-versioned-model.md, warehouse-snowflake-data-types.md
+  skills/dbt/skills/working-with-dbt-mesh/references/model-contracts.md, groups-and-access.md, model-versions.md
+  skills/dbt/skills/troubleshooting-dbt-job-errors/SKILL.md
+  skills/dbt/skills/running-dbt-commands/SKILL.md
+
+Changes made:
+  - Kept only guidance that works for dbt Projects on Snowflake without dbt Cloud, dbt-mcp or dbt Fusion.
+  - Removed dbt Cloud Admin API, dbt-mcp, dbt State, cross-project ref, Fusion and MetricFlow content.
+  - Rewrote every dbt CLI command to run through the dbt Project object (EXECUTE DBT PROJECT / snow dbt execute),
+    and deferred deploy, execute, profiles, environments, state, packages and versions to Snowflake's bundled
+    dbt-projects-on-snowflake skill.
+  - Rewrote test syntax for dbt 1.9 (no `arguments:` key); replaced package tests in examples with core,
+    singular and project-local tests.
+  - Replaced `dbt show` row previews with aggregate profiling where data may be sensitive.
+  - Added results verified on dbt Projects on Snowflake (dbt 1.9.4, November 2026).

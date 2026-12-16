@@ -1,0 +1,51 @@
+# dp-factory modelling principles: a packaged default. Setup copies it to framework/modelling_principles.yaml; edit only
+# the exceptions (change a strength, delete one you don't hold, add your own).
+# Framework mode (sections/00_framework_draft.md) drafts the framework to follow them, and its gate shows, per principle,
+# how the draft complies and where the estate's evidence conflicts with it.
+#   strength: must   - the draft follows it; a conflict with the evidence goes to the gate as a decision
+#             should - the default; the draft may depart from it with a recorded reason
+#   applies_to: layers, history, keys, naming, products, shared_models, quality, governance (one or more)
+principles_version: 1
+organisation: <ORGANISATION>
+
+principles:
+  - id: P01
+    statement: "One conformed version of each core entity (customer, account, product, legal entity) across all data products."
+    applies_to: [shared_models, keys]
+    strength: must
+  - id: P02
+    statement: "Source-aligned models only fix the shape of a delivery; no business logic before the business layer."
+    applies_to: [layers]
+    strength: must
+  - id: P03
+    statement: "Business definitions are implemented once, in the business layer, and reused; never re-implemented per report."
+    applies_to: [layers, shared_models]
+    strength: must
+  - id: P04
+    statement: "Master and reference data keep full history (SCD type 2); facts are append-only per business date."
+    applies_to: [history]
+    strength: should
+  - id: P05
+    statement: "Every data product has one owning domain and one accountable owner role."
+    applies_to: [products]
+    strength: must
+  - id: P06
+    statement: "Domains share data only through shared BDP models with enforced dbt contracts."
+    applies_to: [products, shared_models]
+    strength: must
+  - id: P07
+    statement: "Surrogate keys are derived from business keys deterministically; source-system keys are kept as attributes."
+    applies_to: [keys]
+    strength: should
+  - id: P08
+    statement: "Names describe the business, not the source system: snake_case, full words, no legacy abbreviations in contracted models."
+    applies_to: [naming]
+    strength: should
+  - id: P09
+    statement: "Personal data is identified by classification and protected by tag-based policy, never by copies or views per audience."
+    applies_to: [governance]
+    strength: must
+  - id: P10
+    statement: "Every contracted column has a business description and a test; every key is tested for uniqueness and completeness."
+    applies_to: [quality]
+    strength: should

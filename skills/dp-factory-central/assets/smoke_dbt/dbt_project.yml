@@ -1,0 +1,15 @@
+name: dpf_smoke
+version: 1.0.0
+config-version: 2
+profile: dpf
+model-paths: [models]
+macro-paths: [macros]
+models:
+  dpf_smoke:
+    +database: <loc.bdp.database>        # a schema the role already has: the smoke test creates none
+    +schema: <loc.bdp.schema>
+    +materialized: view
+    +persist_docs: {relation: true, columns: true}
+data_tests:
+  dpf_smoke:
+    +store_failures: true

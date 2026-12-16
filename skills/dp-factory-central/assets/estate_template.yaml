@@ -1,0 +1,68 @@
+# dp-factory-central estate file: one per estate. `/dp-factory-central setup` writes it (sections/setup.md) from discovery and a short
+# interview; you do not need to write it by hand. Product runs inherit everything here; their own record
+# (runs/<product>/run.yaml) holds only the views chosen at gate 01 and the choices made at later gates.
+# It is also the framework run spec: `/dp-factory-central framework` reads it (mode: framework).
+mode: framework
+run_id_prefix: fw
+product: <ESTATE_NAME>_FRAMEWORK          # label on the framework gate card
+run_dir: runs/framework
+framework: framework/data_product_framework.yaml    # drafted by /dp-factory-central framework
+principles: framework/modelling_principles.yaml     # optional; setup copies skill/assets/modelling_principles_template.yaml
+
+connection: <SNOWFLAKE_CLI_CONNECTION>    # its default role is target.factory_role (DPF_CONNECTION overrides)
+
+legacy:                                   # the virtualised Teradata estate (read-only)
+  database: <LEGACY_DATABASE>
+  consumer_schemas: [<CONSUMER_SCHEMA>]   # every schema reports read; a product narrows it with scope.views
+  landing_schemas: [<LANDING_SCHEMA>]     # every schema feeds land in; section 02 narrows it by lineage
+  consumer_warehouse: <CONSUMER_WAREHOUSE>
+  usage_exclude_roles: [ACCOUNTADMIN, SYSADMIN, SECURITYADMIN, USERADMIN, <FACTORY_ROLE>]
+  usage_exclude_current_user: true
+  history_baseline: "<HISTORY_BASELINE>"  # setup proposes the first batch run of the current build
+  query_tag_format: "app=<app>;report=<report>;bd=<business date>"
+
+provisioning: given                       # given: an administrator provided the role, warehouses, schemas and grants
+                                          # (references/prerequisites.md); skill: the factory role owns its databases
+locations:                                # every schema the skill uses, provided before setup (setup asks)
+#   run: <DB>.<SCHEMA>                    # approvals and evidence
+#   governance: <DB>.<SCHEMA>             # tags and policies (governance.mode apply only)
+#   dbt: <DB>.<SCHEMA>                    # the estate's one dbt project object
+#   fdp: <DB>.<SCHEMA>                    # foundational models, shared by every domain
+#   audit: <DB>.<SCHEMA>                  # failing test rows
+#   bdp: <DB>.{DOMAIN}_BDP                # per domain, as a pattern; {DOMAIN} = SHARED holds the shared BDPs
+#   uc / facade / semantic: <DB>.{DOMAIN}_<...>   # likewise, per domain
+
+storage:                                  # how the physical tables are built (SKILL.md, "Storage")
+  format: native                          # native: standard tables | iceberg: Snowflake-managed Iceberg
+  # external_volume: <EXTERNAL_VOLUME>    # iceberg: the organisation's volume (not SNOWFLAKE_MANAGED)
+  # iceberg_version: 2                    # iceberg: 2 or 3
+# or per area: storage: {central: {format: iceberg, external_volume: ...}, domain: {format: native}}
+
+factory:
+  database: <FACTORY_DATABASE>            # RUN.APPROVALS and DBT (skill/assets/bootstrap/factory.sql)
+
+target:
+  factory_role: <FACTORY_ROLE>            # reads, builds, governs and records gate decisions
+  factory_warehouse: <FACTORY_WAREHOUSE>
+  warehouse: <BUILD_WAREHOUSE>            # dbt builds
+  database_pattern: "<PREFIX>_{PRODUCT}"  # each product's target database
+
+governance:                               # setup asks only for what exists already; everything else the skill creates
+  mode: analyse                           # apply: create and bind policies | analyse: propose only (default) | off: none
+  schema: <FACTORY_DATABASE>.GOVERNANCE   # where the skill creates tags, policies, entitlements and contacts
+  consumer_roles: [<CONSUMER_ROLE>]       # from access history on the consumer schemas
+  unmask_roles: []                        # roles that see PII in clear; confirmed at gate 05
+  # use:                                  # optional: existing central objects the skill binds instead of creating its own
+  #   classification_profile: <DB>.<SCHEMA>.<PROFILE>   # default: native SYSTEM$CLASSIFY
+  #   pii_tag: <DB>.<SCHEMA>.<TAG>
+  #   masking_policy: <DB>.<SCHEMA>.<POLICY>
+  #   row_access_policy: <DB>.<SCHEMA>.<POLICY>
+  #   contact_schema: <DB>.<SCHEMA>
+
+# lake:                                   # optional: a hydrated lake to compare with (section 02 part D); setup adds it when found
+#   database: <LAKE_DATABASE>               # read-only, like the estate
+#   loaded_by: <e.g. AWS Glue>              # who loads it: named on the register
+#   match_threshold: 0.8                    # MinHash similarity for a column MATCH
+#   low_cardinality: 20                     # columns with fewer distinct values are compared on keys, not fingerprints
+
+# profile: written by sub-skills/aimv-estate DISCOVER (format: sub-skills/aimv-estate/assets/estate_profile_template.yaml)

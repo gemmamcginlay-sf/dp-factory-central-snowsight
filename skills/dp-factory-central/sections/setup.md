@@ -1,0 +1,45 @@
+# Setup: discover the estate and write the estate file
+
+**Purpose:** get from "a Snowflake connection" to a valid `framework/estate.yaml` without the user writing YAML. Discovery proposes every value; the user confirms a few screens. Run once per estate, and again when the estate changes.
+
+**Invoked by:** `/dp-factory-central setup`. Also offered automatically when a product or framework run finds no estate file.
+
+## What the user is asked (at most 4 screens, each pre-filled)
+
+| Screen | Asked | Pre-filled from |
+|---|---|---|
+| 1. Connection | Snowflake CLI connection and its role (the factory role) | the `connections.toml` entries that can see an AIM-V estate (a database with the virtualisation layer's SQL store), ranked first; the chat session's connection only if its account holds the estate |
+| 2. Estate | legacy database; consumer and landing schemas | `show databases` / `show schemas`; schemas with views read by consumers (access history) vs tables written by the batch user |
+| 3. Where it builds | each location's `<database>.<schema>` (prerequisites: provided by an administrator), domain ones as a `{DOMAIN}` pattern (e.g. `DATA_DB.{DOMAIN}_BDP`); the warehouses; a hydrated lake, if one is found | defaults `<ESTATE>_DP_FACTORY`, `<ESTATE>_DP_<PRODUCT>`; `show warehouses` |
+| 4. Governance | the mode: **apply**, **analyse** (default: propose, never create or bind) or **off**; with apply, any existing central objects to reuse: central classification profile, PII tag, masking policy, row access policy, contact schema to reuse | `show snowflake.data_privacy.classification_profile in account`, `show tags`, `show masking policies`, `show row access policies`; skipped when none are found |
+
+**The lake (screen 3), always checked:** ask `snowflake-object-discovery` for a hydrated lake holding the same feeds as the landing schemas (database names such as LAKE, HYDRAT, CURATED; table comments naming a load job; `_LOADED_AT` columns). Offer what it finds and write `lake:` (database, loaded_by) once the user confirms. Without it, section 02 part D (the hydrated data gap analysis) is skipped.
+
+Use `ask_user_question` with the discovered value pre-selected and the next two candidates as options. Ask nothing that discovery found unambiguously; state it in one line instead (for example the consumer and landing schema lists: state them, and ask only the history baseline).
+
+**Fresh evidence only.** Estate files in `backups/`, archived runs (`runs/_archive_*`) and earlier framework files are never read to pre-fill a screen; every value comes from this setup's queries.
+
+## Before setup: prerequisites
+
+An administrator has provided the factory role (and granted it to the user), the warehouses, Cortex access, the
+schemas the skill builds in with their privileges, read on the estate and Snowflake's records, and the governance grants
+(`references/prerequisites.md`; the blank checklist and SQL are `prereqs.py template`). The user only needs to know the
+names. If they do not have them yet, run `<PY> <SKILL>/scripts/prereqs.py template --out <PKG>/framework/setup`, show the
+two files for them to hand to their administrator, and stop.
+
+## Steps
+
+1. **Connection.** In a Snowsight workspace (SKILL.md, "Where it runs") there is no `connections.toml`: the session is the connection. Write `connection: snowsight`, ask only for the factory role (pre-filled with the session's role unless it is ACCOUNTADMIN, then offer the roles granted to the user that can read the estate) and check it with `use role <role>` and one query through the SQL tool. Otherwise: list the `connections.toml` entries (`grep -n '^\[' ~/.snowflake/connections.toml`). For each, one query on that connection (`snow sql -c <conn> -f <file>.sql`): its account and role, and whether it can see a database holding the virtualisation layer's SQL store. Rank the ones that can first; mark the chat session's connection "not the estate's account" when it cannot. If the role is ACCOUNTADMIN, say once that checks would run as admin (gotcha: Roles) and offer a non-admin factory role on the same connection (`--role`).
+2. **Estate profile.** Run `sub-skills/aimv-estate` DISCOVER (`references/discovery.md`). It uses the `snowflake-object-discovery` agent when the session can see the estate (otherwise the column-shape fallback) and confirms every object under the factory connection. The result becomes the estate file's `profile:` block (format: `sub-skills/aimv-estate/assets/estate_profile_template.yaml`).
+3. **History baseline.** Propose the start of the current build: the latest redeploy in the deployment log (or the earliest `CREATE` of the consumer views). Show the count of earlier statements that will be ignored. If no batch has run since (the opening position), say in one line that the batch identity, tags and costs come from the previous build, with confidence medium.
+4. **Consumers.** Consumer roles and warehouse from `ACCESS_HISTORY` on the consumer schemas since the baseline, excluding admin roles, the factory role and the current user. Put these roles in `governance.consumer_roles` and `legacy.usage_exclude_roles`.
+5. **Governance mode, then objects.** Ask the mode first (`governance.mode`: apply, analyse, off; pre-select analyse, and explain in one line each what it creates). With analyse or off, skip the rest of this step: no governance schema, policies or `APPLY` grants are needed. With apply: Look for existing central objects (screen 4). None found is the normal start: say in one line that classification uses Snowflake's native classifiers and that the skill creates the product's tags, masking and row access policies and contacts in `<factory db>.GOVERNANCE` (sections 03 and 05, bodies approved at gate 05). If some exist, ask whether to reuse them and list the chosen ones under `governance.use`.
+5b. **Where it builds** (screen 3, `references/prerequisites.md`). Everything here was provided before setup: never propose creating a role, warehouse, database or schema. Pre-fill each location from schemas the factory role already has privileges on (`show schemas in account`, then `show grants on schema` for the candidates; match by name: `*RUN*`, `*FDP*`, `*BDP*` ...), domain ones (`bdp`, `uc`, `facade`, `semantic`) as a pattern with `{DOMAIN}`, the one dbt project schema (`dbt`) and the shared BDP schema (the `bdp` pattern with `{DOMAIN}` = `SHARED`, or `locations.bdp_shared`), and ask once, as one screen of `<database>.<schema>` values. Write `provisioning: given` and `locations:`. If the role, a warehouse or a location is not there yet, write the request with the names given so far (`<PY> <SKILL>/scripts/prereqs.py md --runspec framework` and `prereqs.py sql --runspec framework`, `--create` when the administrator also creates the objects), show where the two files are, and stop setup until the administrator has run them.
+5c. **Storage** (screen 3). Ask how the tables are built: standard Snowflake tables, or Snowflake-managed Iceberg on the organisation's external volume (`show external volumes` pre-fills the volume the factory role may use; never `SNOWFLAKE_MANAGED`, which dbt Projects cannot build). Write `storage: {format, external_volume, iceberg_version}` (or per area). The live check runs `system$verify_external_volume` on it; a failure is the storage trust policy, for the administrator.
+6. **Hydrated lake (optional).** Look for a lake the organisation is hydrating beside the estate: databases holding Iceberg or external tables (`show iceberg tables in account`, `show external tables in account`), or whose tables' names match the landing tables' subjects. None found: say in one line that the gap analysis (section 02, part D) will be skipped, and write no `lake:` block. Candidates found: offer them, with "no lake", as one more choice on screen 3 (it adds no screen), and record the chosen one under `lake:` with who loads it (`loaded_by`, from the tables' comments or the loading user, else ask). The factory role needs `USAGE` and `SELECT` on it, read-only like the estate.
+7. **Write** `framework/estate.yaml` from `assets/estate_template.yaml` (with `provisioning:` and, when given, `locations:`), and copy `assets/modelling_principles_template.yaml` to `framework/modelling_principles.yaml` if it does not exist, with `organisation:` set to the organisation's name (from the account name or the estate's database prefix; say which, and the user can change it).
+8. **Validate:** `<PY> <SKILL>/scripts/validate_framework.py framework --live`. Every NOT FOUND shows the closest names Snowflake has; offer them in one more `ask_user_question` and rewrite the file. Missing privileges point at `assets/bootstrap/factory.sql`: show the statements and ask the user to run them as an admin (`! snow sql -c <admin connection> -f <SKILL>/assets/bootstrap/factory.sql`).
+
+No gate: the estate file is confirmed screen by screen and checked live. The framework gate (00) and the scope gate (01) review it in context.
+
+**Next:** `/dp-factory-central framework` if `framework/data_product_framework.yaml` does not exist, otherwise `/dp-factory-central <product>`.

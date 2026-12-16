@@ -1,0 +1,58 @@
+version: 2
+
+# Self-contained: synthetic models only, so the check runs in any account before the real project exists.
+# Expected: PASS for every test except two WARNs, both from the duplicate key planted in legacy_probe.
+
+models:
+  - name: legacy_probe
+    description: "Synthetic legacy view with one planted duplicate key."
+  - name: sign_input
+    description: "Synthetic landing rows for the unit-tested rule."
+  - name: parity_probe
+    description: "Smoke test of the dp-factory legacy parity tests."
+    columns:
+      - name: account_source_id
+        description: "Account identifier in the source system."
+        data_tests:
+          - not_null:
+              config: {severity: error}
+    data_tests:
+      - matches_legacy_rowcount:
+          legacy: "{{ ref('legacy_probe') }}"
+          date_column: summary_date
+          legacy_date_column: AD15_SUMMARY_DATE
+          config: {tags: [legacy_parity], severity: warn}
+      - matches_legacy_measure:
+          legacy: "{{ ref('legacy_probe') }}"
+          date_column: summary_date
+          legacy_date_column: AD15_SUMMARY_DATE
+          measure: count(distinct customer_group_id)
+          legacy_measure: count(distinct MI01_CUSTOMER_IDENTIFIER)
+          config: {tags: [legacy_parity], severity: error}
+      - matches_legacy_rows:
+          legacy: "{{ ref('legacy_probe') }}"
+          keys: {summary_date: AD15_SUMMARY_DATE, account_source_id: AD11_ACCOUNT_IDENTIFIER, source_system: MI03_SOURCE_SYSTEM}
+          columns: {customer_group_id: MI01_CUSTOMER_IDENTIFIER, trading_entity: TRADING_ENTITY, ledger_balance_gbp: B02_LEDGER_BALANCE_GBP}
+          amount_columns: [ledger_balance_gbp]
+          config: {tags: [legacy_parity], severity: error, warn_if: ">0", error_if: ">0"}
+      - legacy_has_no_duplicate_keys:
+          legacy: "{{ ref('legacy_probe') }}"
+          legacy_keys: [AD15_SUMMARY_DATE, AD11_ACCOUNT_IDENTIFIER, MI03_SOURCE_SYSTEM]
+          config: {tags: [legacy_parity, known_legacy_defect], severity: warn}
+  - name: sign_probe
+    description: "Smoke test of a unit-tested rule."
+
+unit_tests:
+  - name: trailing_sign_and_dr_are_negative
+    model: sign_probe
+    given:
+      - input: ref('sign_input')
+        rows:
+          - {account_idr: '1001', ledger_bal: '123.45-', cr_dr_ind: '', ccy_code: 'gbp '}
+          - {account_idr: '1002', ledger_bal: '10.00', cr_dr_ind: 'DR', ccy_code: 'EUR'}
+          - {account_idr: '1003', ledger_bal: '7.50', cr_dr_ind: 'CR', ccy_code: 'USD'}
+    expect:
+      rows:
+        - {account_source_id: 1001, ledger_balance: -123.45, currency_code: 'GBP'}
+        - {account_source_id: 1002, ledger_balance: -10.00, currency_code: 'EUR'}
+        - {account_source_id: 1003, ledger_balance: 7.50, currency_code: 'USD'}

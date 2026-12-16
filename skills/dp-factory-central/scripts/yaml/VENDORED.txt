@@ -1,0 +1,2 @@
+PyYAML 6.0.3 (MIT, https://pyyaml.org), pure-Python files only, unmodified. Shipped so the scripts need no package
+install: a Snowsight sandbox may have no route to PyPI or a private registry.

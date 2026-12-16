@@ -1,0 +1,70 @@
+# dp-factory-central data product framework template. `/dp-factory-central framework` drafts the framework from this
+# template and the estate's evidence (sections/00_framework_draft.md); or copy it to framework/data_product_framework.yaml.
+# Conventions and intent only: Snowflake classification decides which columns are sensitive; tag-based policies
+# (central ones if the estate has them, else the product's own) are inherited by tag.
+# The defaults below are a working starting point; every value is a convention, not an object name.
+# Layers, the one project, ownership and change control: references/projects_and_change_control.md.
+framework_version: 5
+name: <ORGANISATION> data product framework
+
+central:             # the estate's ONE dbt project: FDP, shared and domain BDPs, use-case BDPs, facades
+  name: CENTRAL                                   # owner name used by shared_models
+  owner: <central data engineering team>          # owns fdp/ and bdp/shared/
+  steward_roles: [<steward role>]                 # sign off shared definitions at gate 02
+  database: <ORGANISATION>_DP                     # default database for its locations (prereqs.py show)
+  project_object: <dbt location>.<ORGANISATION>_DP
+  run_dir: runs/central                           # the project lives in <run_dir>/dbt; product runs extend it
+
+layers:              # order = build order. Default materialisation: dbt incremental (delete+insert by business key + business date);
+                     # a dynamic table only by recorded design decision (section 02 criteria).
+  - {name: FDP,       owner: central,  purpose: "Foundational, one model per source, one-to-one: casts, trims, a source's own code decodes, latest delivery wins, rejects, SCD2 close-off. No joins across sources, no business logic. Read by BDP only", materialisation: incremental, allowed: [source_quirks, units, dedupe, rejects, history]}
+  - {name: BDP,       owner: domain,   purpose: "Business data product. Shared BDPs (bdp/shared/, owner central): several sources made one entity, keys across systems, conformed dimensions, shared facts, reference data and code lists, definitions a steward signs off. Domain BDPs (bdp/<domain>/): the domain's facts and dimensions with its rules (CASE logic, flags, scope, derived measures). Reads FDP and shared BDPs with ref(). Enforced contract, access public, row access; what consumers read", materialisation: incremental, allowed: [union_sources, harmonise_keys, dimension, fact, reference_data, enterprise_definition, business_rule, scope, derived_measure, reference_join, fx_conversion]}
+  - {name: UC,        owner: use_case, purpose: "Use-case BDP: data shaped for one report or use case (filters, thresholds, aggregations, layout), from BDP. Optional; promoted to the domain BDP when a second use case needs it", materialisation: view, allowed: [use_case_filter, aggregation, presentation]}
+  - {name: FACADE,    owner: migration, purpose: "For testing: the legacy shape rebuilt from BDP so parity tests compare like with like (legacy names, keys, retention, a kept defect). Soft rule: no BI is built on it. Removed with the legacy view", materialisation: view, allowed: [presentation_formatting, legacy_key_construction, legacy_retention, legacy_defect]}
+  - {name: SEMANTIC,  owner: domain,   purpose: "Semantic view for Cortex Analyst / agents, over BDP", materialisation: semantic_view, allowed: [metrics, dimensions]}
+
+naming: {case: snake_case, surrogate_key_suffix: _sk, date_suffix: _date, boolean_prefix: is_, use_case_prefix: uc_}
+contracts:           # enforced dbt model contracts on every BDP model
+  enforced: true
+  access: public
+  freshness: "<agreed, e.g. built by 06:00 on the next business day>"
+
+history:
+  convention: scd2
+  columns: {valid_from: valid_from_date, valid_to: valid_to_date, current_flag: is_current}
+  open_end: "9999-12-31"
+  backdated_amendments: restate
+  business_date: estate_clock         # from the estate profile's business_date_clock; never CURRENT_DATE
+
+keys:
+  unmapped_policy: synthetic_key      # unmapped customers get 'SRC:<system>:<id>'; reported, never dropped
+
+quality:                              # defaults; section 02 writes the product's rules to analysis/dq_rules.yaml
+  FDP: [unique_business_key, not_null_keys, scd2_single_current, business_date_freshness]
+  BDP: [unique_grain, not_null_keys, relationships, key_mapping_coverage, reconciliation_to_fdp, contract, unit_tests_for_rules]
+  UC: [unique_grain, report_expectations]
+  FACADE: [legacy_parity, consumer_replay_on_bdp]
+  monitors: "dbt tests check every build (rules agreed at gate 02); DMFs are chosen at gate 05 from the built tables' results, only where a rule needs a consumer signal, alert, circuit breaker or has a non-dbt writer"
+  parity_tolerance: {counts: 0, amounts_abs: 0.01, rates_abs: 0.00000001}
+
+governance:                           # intent; Snowflake does the mechanics
+  classification: "native SYSTEM$CLASSIFY (a classification profile only if governance.use names one); confirmed at gate 02"
+  masking: "tag-based: PII masked except governance.unmask_roles; tags on BDP tables only; central policy if the estate has one"
+  row_access: "policy driven by an entitlement table (central if the estate has one), on the BDP table consumers read; replaces legacy audience copies"
+  access_line: "consumer roles get SELECT on BDP, use-case and semantic locations only, never on FDP"
+  roles: "one factory role reads, builds, creates or reuses and binds the policies, and records gate decisions; the human answer at each gate is the control"
+
+gates: [scope, design, build, parity, serve_govern]
+
+# --- Estate model (optional; drafted by framework mode, references/modelling_methods.md) ---------------------------
+# Every shared model is a shared BDP (models/bdp/shared/) owned by the central team and read by domain BDPs with ref().
+# An entity one domain uses stays in that domain's BDP until a second domain needs it.
+# products:                           # one per data product; each belongs to a domain
+#   - {name: <PRODUCT_NAME>, domain: <DOMAIN>, owner: <domain team>, run: runs/<product name>, status: planned}
+# shared_models:
+#   - {name: dim_<entity>, layer: BDP, owner: CENTRAL, steward: <steward>, grain: "one row per <entity> per valid_from_date",
+#      keys: [<business key>], conforms: "<sources it brings together, if any>", readers: [<PRODUCT_NAME>], status: planned}
+# bus_matrix:                         # business processes x conformed dimensions (Kimball)
+#   processes:
+#     - {name: <process>, product: <PRODUCT_NAME>, grain: "one row per <...> per business date", dimensions: [dim_<entity>]}
+# build_order: [CENTRAL, <PRODUCT_NAME>]   # the shared models a product needs first

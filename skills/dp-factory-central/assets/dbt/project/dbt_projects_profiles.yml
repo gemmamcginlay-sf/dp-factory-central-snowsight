@@ -1,0 +1,15 @@
+# dbt Projects on Snowflake profile file (deployed with the project). Fill every <...> from the estate file and the
+# framework's central block (or the run record's target.central_* overrides).
+# account / user: required keys, any non-empty value (bundled dbt-projects-on-snowflake references/dbt-projects-profiles.md)
+dpf:
+  target: dev
+  outputs:
+    dev:
+      type: snowflake
+      account: not needed
+      user: not needed
+      role: <runspec.target.factory_role>
+      warehouse: <runspec.target.warehouse>
+      database: <loc.fdp.database>             # the default for anything without a folder location
+      schema: <loc.fdp.schema>
+      threads: 8

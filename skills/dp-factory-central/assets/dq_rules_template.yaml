@@ -1,0 +1,52 @@
+# dp-factory data quality rules: written at the end of section 02 to <RUN>/analysis/dq_rules.yaml, approved at gate 02.
+# One rule per assumption, legacy rule or data-quality recommendation the product must keep true.
+#   - Every rule is a dbt test (build_test: true): it runs in every build and can stop it. Section 03 writes it with meta.dq_id.
+#   - `today` is what the rule measures on the legacy estate now (section 02 query, or the ad-hoc system DMF), so the reader
+#     knows whether the test will pass on day one. `expected` is what the built product must show.
+#   - DMFs are NOT chosen here. Section 05 runs the data-quality skill's monitor recommendations on the built BDP tables,
+#     shows each candidate's measured value, and adds `monitor: dmf` with `dmf: {function, expectation, why, measured}`
+#     only where a build-time test cannot give what is needed:
+#       consumer_signal  quality status consumers and governance see in Snowflake, on the BDP table they read
+#       alert            notify someone when it breaks between builds
+#       circuit_breaker  suspend a downstream task when it breaks
+#       non_dbt_writer   something other than dbt writes the table
+# Changing a threshold or a where after gate 02 needs a gate.
+rules:
+  - id: DQ-01
+    from: A1a                               # assumption id, legacy rule R<n>, DD-<n>, or "recommended" (data-quality monitor-recommendations)
+    object: <model or source name>          # dbt model, or source table as <source>.<table>
+    layer: BDP                              # FDP | BDP | UC | FACADE | LANDING (FDP and shared BDP: the central team)
+    check: unique_combination               # not_null | unique | unique_combination | accepted_values | relationship | relationship_asof |
+                                            # row_count | freshness_business_date | expect_empty | scd2_single_current | scd2_no_overlap | custom_sql
+    columns: [<column>, <column>]
+    evidence: "<the section 02 query that measured it, e.g. q05_assumptions.sql A1a>"
+    today: "<what it measures on legacy now, e.g. 0 duplicates on 14,070 rows>"
+    expected: "0 duplicates"
+    severity: error
+    threshold: 0                            # rows allowed before the severity applies
+    where: null                             # documented exclusion (a design decision id in `reason`)
+    build_test: true
+  - id: DQ-02
+    from: A6
+    object: <rejects model>
+    layer: FDP
+    check: expect_empty
+    evidence: "<query>"
+    today: "<0 rejects at the business date>"
+    expected: "0 rejects"
+    severity: warn
+    reason: "rejects are reported, not blocking; the rejects model keeps the reason code"
+    build_test: true
+  - id: DQ-03
+    from: A8
+    object: <landing source>.<table>
+    layer: LANDING
+    check: freshness_business_date
+    columns: [<extract date expression>]
+    evidence: "<query>"
+    today: "<latest delivery vs the business date>"
+    expected: "at most 1 business day behind the estate clock"
+    severity: error
+    threshold: 1                            # business days behind the estate clock
+    build_test: true
+    reason: "landing tables belong to the legacy estate (never a DMF there); the dbt test measures against the estate clock"
