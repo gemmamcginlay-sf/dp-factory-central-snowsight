@@ -1948,7 +1948,7 @@ def build(runspec):
     chip_html = "".join(f"<span class=chip>{c}</span>" for c in chips) + "".join(f"<span class='chip keep'>{c}</span>" for c in keep)
     meta = json.dumps({"generated": dt.date.today().isoformat(), "intent": f"dp-factory run report for {rs['product']}",
                        "dataSources": [{"type": "file", "path": str(run.relative_to(PKG))}], "sections": meta_secs})
-    page = (f"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+    page = (f"<!doctype html><html lang='en'><head><meta name='color-scheme' content='light'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<meta name='snowflake-source' content='cortex-agent-authored'><title>{esc(rs['product'])}: dp-factory run report</title>"
             f"<script type='application/json' id='snowflake-report-metadata'>{meta}</script><style>{QID_CSS}{CSS}</style></head><body>"
             f"<header><div class='bar'><img class='logo' alt='Snowflake' src='{logo_uri()}'><div class='title'><b>Data Product Factory</b>"

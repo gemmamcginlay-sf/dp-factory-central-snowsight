@@ -70,9 +70,7 @@ CSS = """
 :root{--ink:#1d2733;--soft:#3d4a57;--muted:#6b7a88;--blue:#11567F;--sky:#29B5E8;--line:#e6ebf0;--bg:#f4f7fa;--card:#fff;
 --zebra:#fafbfd;--codebg:#eef2f6;--ok:#16794a;--okbg:#e3f4ea;--bad:#b42318;--badbg:#fde7e5;--warn:#9a5b00;--warnbg:#fff3d6;
 --neu:#55636f;--neubg:#edf1f4;--purple:#6941c6}
-@media (prefers-color-scheme:dark){:root{--ink:#e4e9ee;--soft:#c3ccd5;--muted:#8d9aa7;--blue:#6cc4ee;--line:#2b3744;--bg:#141b22;
---card:#1b242d;--zebra:#1f2933;--codebg:#26323e;--okbg:#173a28;--ok:#6fd49c;--badbg:#45201d;--bad:#ff9b90;--warnbg:#41321a;
---warn:#f5c66b;--neubg:#2a3540;--neu:#b6c1cb;--purple:#b69cff}}
+
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
 body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;color:var(--ink);margin:0;background:var(--bg);
@@ -405,8 +403,8 @@ def slug(t):
 def page(title, eyebrow, chips, status_html, body, rs=None):
     chip_html = "".join(f"<span class='chip'>{c}</span>" for c in chips)
     where = approvals_table(rs) if rs else "the factory approvals table"
-    return (f"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            f"<title>{html.escape(title)}</title><style>{QID_CSS}{CSS}</style></head><body>"
+    return (f"<!doctype html><html lang='en'><head><meta name='color-scheme' content='light'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>{html.escape(title)}</title><style>:root{{color-scheme:light}}{QID_CSS}{CSS}</style></head><body>"
             f"<header><div class='wrap hrow'><div><div class='eyebrow'>{eyebrow}</div><h1>{html.escape(title)}</h1>"
             f"<div class='chips'>{chip_html}</div></div>{status_html}</div></header>"
             f"<main><div class='wrap'>{body}</div></main>"

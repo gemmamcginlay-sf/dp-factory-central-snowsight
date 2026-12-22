@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en">
-<head>
+<head><meta name="color-scheme" content="light">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="snowflake-source" content="cortex-agent-authored">
@@ -60,7 +60,7 @@
 </script>
 <style>
 :root{
-  color-scheme:light dark;
+  color-scheme:light;
   --blue:#29B5E8; --deep:#11567F; --navy:#0D2B3E; --ink:#1F2D3D; --muted:#5E6E80;
   --line:#E1E8EF; --bg:#F6F9FB; --soft:#E8F7FC; --teal:#49C0B6;
   --amber:#9A5B00; --amber-bg:#FFF5E6; --violet:#5B3AA8; --violet-bg:#F1ECFB; --green:#17705F; --green-bg:#E6F6F3;
@@ -176,14 +176,7 @@ details.q .a{padding:0 0 14px 22px;color:#3B4B5C}
 .hit{background:#FFE8A8;border-radius:3px}
 footer{color:var(--muted);font-size:12.5px;text-align:center;padding:0 0 30px}
 @media print{header nav.tabs,.find,.list,.pager{display:none}.panel{display:block}.md{display:block}}
-@media (prefers-color-scheme: dark){
-  :root{--ink:#E3EAF1;--muted:#9FB0C2;--line:#2B3B4C;--bg:#14202C;--soft:#16303F;--deep:#7FCBEA;--navy:#0A1620;
-        --amber-bg:#3A2A10;--amber:#F2C27A;--violet-bg:#2A2140;--violet:#C6B4F2;--green-bg:#123A33;--green:#8FDCC9}
-  body,header,.card,.box,.list,.detail{background:#0F1923 !important;color:var(--ink)}
-  code{background:#1E2E3D;color:#CFE6F5}
-  th{background:#1A2836 !important;color:var(--ink)}
-  .find input{background:var(--bg);color:var(--ink)}
-}
+
 .card[id],section.panel{scroll-margin-top:120px}
 .bsplit{display:grid;grid-template-columns:1fr 70px 1fr;gap:0;align-items:stretch;margin:14px 0 6px;max-width:960px}
 .bside{border:1px solid var(--line);border-radius:12px;padding:14px 16px}
