@@ -23,6 +23,46 @@ import re
 
 from common import PKG, SKILL_DIR, approvals_table, fmt_at, approver_role, load
 
+try:
+    from common import GATE_ALIASES, STAGES
+except ImportError:   # a common.py without stages: the same constants
+    STAGES = [("estate", "Estate conventions", ["setup", "00"], "conventions"), ("design", "Understand and design", ["01", "02"], "design"),
+              ("proof", "Build and prove", ["03", "04"], "proof"), ("release", "Release", ["05", "06"], "release")]
+    GATE_ALIASES = {"framework": "conventions", "scope": "design", "design": "design", "build": "proof", "parity": "proof",
+                    "serve_govern": "release"}
+CARD_SECTION = {"conventions": "00", "design": "02", "proof": "04", "release": "05"}   # new gate -> the section whose card it is
+
+
+def canon_gate(g):
+    """The gate name a run file or approval uses, old (scope, build, parity, ...) or new (conventions, design, proof, release)."""
+    return GATE_ALIASES.get(g, g)
+
+
+def stage_for(section=None, gate=None):
+    """(key, name) of the stage a section or a gate belongs to; ('', '') when none."""
+    for key, name, secs, g in STAGES:
+        if (section and section in secs) or (gate and canon_gate(gate) == g):
+            return key, name
+    return "", ""
+
+
+def gate_approvals(state, gate):
+    """Approvals recorded for a gate: exact name first; for a new gate name, also those recorded under its old names."""
+    ap = (state or {}).get("approvals", [])
+    ds = [a for a in ap if a["gate"] == gate]
+    if not ds and gate in CARD_SECTION:
+        ds = [a for a in ap if canon_gate(a["gate"]) == gate]
+    return ds
+
+
+def section_card(run_dir, sec):
+    """(card file name, gate) for a section: the card in gates/ (old or new name), else the new name it will have, else (None, None)."""
+    found = sorted((run_dir / "gates").glob(f"{sec}_*.md")) if (run_dir / "gates").exists() else []
+    if found:
+        return found[0].name, gate_name(found[0])[1]
+    g = next((g for g, s in CARD_SECTION.items() if s == sec), None)
+    return (f"{sec}_{g}.md", g) if g else (None, None)
+
 WORD_BUDGET = 300          # references/gate_protocol.md: a card fits on one screen; the full check list goes in gates/details/
 REPEAT_MIN_WORDS = 10      # a sentence this long appearing in two cards is restated, not referenced
 
@@ -163,6 +203,35 @@ KNOWN_ID_KINDS = re.compile(r"(?<![\w-])(DD-\d{2}|DQ-\d{2,3}|L-\d{2}|R\d{2}|E\d{
 TERM_RE = re.compile(r"(?<![\w-])(" + "|".join(sorted(map(re.escape, TERMS), key=len, reverse=True)) + r")(?![\w-])", re.I)
 
 
+QID_MARK = re.compile("\x01([^\x02\x03]*)(?:\x03([^\x02\x03]*)\x03([^\x02]*))?\x02")
+QID_CSS = (".qid{color:#29B5E8;font-size:10px;margin-left:1px;text-decoration:none;vertical-align:super}"
+           "@media print{.qid::after{content:' (query ' attr(data-qid) ')'}}")
+
+
+def res_anchor(result_id):
+    """The Results-tab anchor of a saved result (lake results: 'L-<source>-<kind>')."""
+    return "res-" + re.sub(r"\W", "-", str(result_id))
+
+
+def qid_mark(m, base=""):
+    qid, rid, f = (html.escape(x or "", quote=True) for x in m.groups())
+    if m.group(2):
+        return f"<a class='qid' data-qid='{qid}' href='{base}#{res_anchor(m.group(2))}' title='query {qid} · {f}'>ⓠ</a>"
+    return f"<a class='qid' data-qid='{qid}' href='{base}#results' title='saved result, query {qid}'>ⓠ</a>"
+
+
+def qid_marks(page, base=""):
+    """The saved-result marks left by evidence.fill_refs (\\x01qid\\x02, or \\x01qid\\x03result_id\\x03sql_file\\x02) as links to the
+    result on the report's Results tab: base '' in the report, '../report.html' on a gate card. Done once on the page."""
+    return QID_MARK.sub(lambda m: qid_mark(m, base), page)
+
+
+def safe_href(h):
+    """Only http(s), '#' and relative links are rendered as links (no javascript:, data:, ...)."""
+    h = html.unescape(h).strip()
+    return bool(re.match(r"https?://", h, re.I) or h.startswith("#") or not re.match(r"^[A-Za-z][\w+.-]*:|^//", h))
+
+
 def inline(t):
     """Escape, then render code / bold / italic / links / statuses. Code spans are protected from status highlighting."""
     codes = []
@@ -171,10 +240,15 @@ def inline(t):
         codes.append(f"<code>{m.group(1)}</code>")
         return f"\x00{len(codes) - 1}\x00"
 
+    def mark(m):   # query-id marks are kept as they are: qid_marks() renders them on the page
+        codes.append(m.group(0))
+        return f"\x00{len(codes) - 1}\x00"
+
+    t = QID_MARK.sub(mark, str(t))
     t = re.sub(r"`([^`]+)`", keep, html.escape(t))
     t = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", t)
     t = re.sub(r"(?<![\w*])\*([^*]+)\*(?![\w*])", r"<i>\1</i>", t)
-    t = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', t)
+    t = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", lambda m: f'<a href="{m.group(2)}">{m.group(1)}</a>' if safe_href(m.group(2)) else m.group(1), t)
     t = re.sub(BAD, lambda m: f'<span class="s-bad">{m.group(0)}</span>', t)
     t = re.sub(OK, lambda m: f'<span class="s-ok">{m.group(0)}</span>', t)
     t = re.sub(WARN, lambda m: f'<span class="s-warn">{m.group(0)}</span>', t)
@@ -217,7 +291,7 @@ def col_kind(h):
 
 
 def td(text, kind):
-    t = text.strip()
+    t = text.strip().replace("\\|", "|")
     if kind == "actor":
         return f'<td class="c-actor">{actor_pills(t)}</td>'
     if kind == "conf":
@@ -241,7 +315,7 @@ def table(rows):
         return "", 0
     head, data = body[0], body[1:]
     kinds = [col_kind(h) for h in head]
-    out = ["<div class='tbl'><table><thead><tr>", "".join(f"<th>{inline(h.strip())}</th>" for h in head), "</tr></thead><tbody>"]
+    out = ["<div class='tbl'><table><thead><tr>", "".join(f"<th>{inline(h.strip().replace(chr(92) + '|', '|'))}</th>" for h in head), "</tr></thead><tbody>"]
     for r in data:
         out.append("<tr>" + "".join(td(c, kinds[i] if i < len(kinds) else "") for i, c in enumerate(r)) + "</tr>")
     out.append("</tbody></table></div>")
@@ -264,7 +338,10 @@ def md_to_html(md, kind=""):
         if l.strip().startswith("|"):
             rows = []
             while i < len(lines) and lines[i].strip().startswith("|"):
-                rows.append(lines[i].strip().strip("|").split("|"))
+                s = lines[i].strip()
+                s = s[1:] if s.startswith("|") else s
+                s = s[:-1] if s.endswith("|") and not s.endswith("\\|") else s
+                rows.append(re.split(r"(?<!\\)\|", s))   # an escaped pipe stays in its cell
                 i += 1
             h, n = table(rows)
             stats["rows"] += n
@@ -329,11 +406,12 @@ def page(title, eyebrow, chips, status_html, body, rs=None):
     chip_html = "".join(f"<span class='chip'>{c}</span>" for c in chips)
     where = approvals_table(rs) if rs else "the factory approvals table"
     return (f"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            f"<title>{html.escape(title)}</title><style>{CSS}</style></head><body>"
+            f"<title>{html.escape(title)}</title><style>{QID_CSS}{CSS}</style></head><body>"
             f"<header><div class='wrap hrow'><div><div class='eyebrow'>{eyebrow}</div><h1>{html.escape(title)}</h1>"
             f"<div class='chips'>{chip_html}</div></div>{status_html}</div></header>"
             f"<main><div class='wrap'>{body}</div></main>"
             f"<footer>Rendered {dt.datetime.now():%Y-%m-%d %H:%M} by render_gate.py · decisions are recorded in {html.escape(where)}</footer>"
+            "<script>addEventListener('beforeprint',()=>document.querySelectorAll('details').forEach(d=>d.open=true));</script>"
             f"</body></html>")
 
 
@@ -351,7 +429,7 @@ def gate_name(path):
 
 
 def decisions(state, gate):
-    return [a for a in (state or {}).get("approvals", []) if a["gate"] == gate]
+    return gate_approvals(state, gate)
 
 
 def count_status(md, pattern):
@@ -440,7 +518,11 @@ def glossary_md(md):
 
 def render(rs, run_dir, card, state, ev=None):
     nn, gate = gate_name(card)
-    md = card.read_text()
+    import evidence as E
+    problems = []
+    md = E.fill_refs(card.read_text(), ev or {}, problems)
+    for x in dict.fromkeys(problems):
+        print(f"  WARN {card.name}: {x}")
     lines = md.splitlines()
     first = re.sub(r"^#\s*", "", lines[0]) if lines else f"Gate {nn}: {gate}"
     # "Gate 01: Scope    run X · business date d · section f"
@@ -510,27 +592,35 @@ def render(rs, run_dir, card, state, ev=None):
     chips = [f"{'framework' if rs.get('mode') == 'framework' else 'product'} <b>{html.escape(rs['product'])}</b>"] + [inline(b) for b in meta_bits] + \
             [f"role <b>{html.escape(rs['target']['factory_role'])}</b>"] + harness_chips(rs)
     out = card.with_suffix(".html")
-    out.write_text(page(title, f"dp-factory · gate {nn}", chips, status, body, rs))
+    out.write_text(qid_marks(page(title, f"dp-factory · gate {nn}" + (f" · {html.escape(stage_for(nn, gate)[1])}" if stage_for(nn, gate)[1] else ""),
+                                  chips, status, body, rs), "../report.html"))
     return out, nn, gate, last, title
 
 
 def index(rs, run_dir, state, rendered):
-    from common import SECTION_GATE, sections_for
+    """gates/index.html: every gate card, listed by stage."""
+    from common import sections_for
     rows = []
-    have = {g: (p, last, title) for p, n, g, last, title in rendered}
-    for s in sections_for(rs):
-        g = SECTION_GATE.get(s)
-        sec = (state or {}).get("sections", {}).get(s, "pending")
-        if g and g in have:
-            p, last, title = have[g]
-            link = f"<a href='{p.name}'><b>{html.escape(title)}</b></a>"
-        else:
-            last, link = ("OPEN" if g else "-"), (f"<span class='small'>Gate {s}: {g} (no card yet)</span>" if g else "<span class='small'>Evidence and handover</span>")
-        d = last if last in ("APPROVED", "APPROVED_WITH_EDITS", "REJECTED") else "OPEN"
-        need = approver_role(rs) if g else "-"
-        rows.append(f"<tr><td class='c-num'>{s}</td><td>{link}</td><td class='c-actor'>{actor_pills('human') if g else ''} "
-                    f"<span class='small'>{html.escape(need)}</span></td><td><span class='decision d-{d}'>{last}</span></td>"
-                    f"<td>{html.escape(sec)}</td></tr>")
+    have = {n: (p, g, last, title) for p, n, g, last, title in rendered}
+    secs = sections_for(rs)
+    for key, name, stage_secs, sg in STAGES:
+        mine = [s for s in secs if s in stage_secs]
+        if not mine:
+            continue
+        rows.append(f"<tr><td colspan='5'><b>{html.escape(name)}</b> <span class='small'>gate: {html.escape(sg)}</span></td></tr>")
+        for s in mine:
+            sec = (state or {}).get("sections", {}).get(s, "pending")
+            if s in have:
+                p, g, last, title = have[s]
+                link = f"<a href='{p.name}'><b>{html.escape(title)}</b></a>"
+            else:
+                g = next((x for x, n in CARD_SECTION.items() if n == s), None)
+                last, link = ("OPEN" if g else "-"), (f"<span class='small'>Gate {s}: {g} (no card yet)</span>" if g else "<span class='small'>No gate: evidence and handover</span>")
+            d = last if last in ("APPROVED", "APPROVED_WITH_EDITS", "REJECTED") else "OPEN"
+            need = approver_role(rs) if g else "-"
+            rows.append(f"<tr><td class='c-num'>{s}</td><td>{link}</td><td class='c-actor'>{actor_pills('human') if g else ''} "
+                        f"<span class='small'>{html.escape(need)}</span></td><td><span class='decision d-{d}'>{last}</span></td>"
+                        f"<td>{html.escape(sec)}</td></tr>")
     body = ("<section class='card'><h2>Gates</h2><div class='tbl'><table><thead><tr><th>#</th><th>Gate card</th><th>Approver</th>"
             "<th>Decision</th><th>Section</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
             f"<p class='small'>Decisions are recorded in {html.escape(approvals_table(rs))} by {html.escape(approver_role(rs))}, after the user answers at the gate (run_state.py approve).</p></section>")
@@ -645,6 +735,8 @@ def main():
         print(f"  WARN {w}")
     for w in consistency_warnings(sorted((run_dir / "gates").glob("[0-9][0-9]_*.md")), ev):
         print(f"  WARN {w}")
+    for f, xs in E.untraced_files(run_dir).items():
+        print(f"  WARN {f}: {len(xs)} typed number(s) with no saved result, e.g. {xs[0]} (write {{{{R:<result_id>.<COLUMN>}}}})")
     print(f"index: {run_dir / 'gates/index.html'}")
     from render_report import build   # the visual run report is rebuilt with every gate card
     print(f"report: {build(a.runspec)}")

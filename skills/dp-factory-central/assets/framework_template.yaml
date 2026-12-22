@@ -10,7 +10,7 @@ name: <ORGANISATION> data product framework
 central:             # the estate's ONE dbt project: FDP, shared and domain BDPs, use-case BDPs, facades
   name: CENTRAL                                   # owner name used by shared_models
   owner: <central data engineering team>          # owns fdp/ and bdp/shared/
-  steward_roles: [<steward role>]                 # sign off shared definitions at gate 02
+  steward_roles: [<steward role>]                 # sign off shared definitions at the design gate
   database: <ORGANISATION>_DP                     # default database for its locations (prereqs.py show)
   project_object: <dbt location>.<ORGANISATION>_DP
   run_dir: runs/central                           # the project lives in <run_dir>/dbt; product runs extend it
@@ -54,7 +54,7 @@ governance:                           # intent; Snowflake does the mechanics
   access_line: "consumer roles get SELECT on BDP, use-case and semantic locations only, never on FDP"
   roles: "one factory role reads, builds, creates or reuses and binds the policies, and records gate decisions; the human answer at each gate is the control"
 
-gates: [scope, design, build, parity, serve_govern]
+gates: [design, proof, release]   # conventions is the estate gate; old names still accepted
 
 # --- Estate model (optional; drafted by framework mode, references/modelling_methods.md) ---------------------------
 # Every shared model is a shared BDP (models/bdp/shared/) owned by the central team and read by domain BDPs with ref().

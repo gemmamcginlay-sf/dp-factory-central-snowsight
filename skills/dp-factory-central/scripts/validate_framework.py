@@ -42,7 +42,7 @@ GOV_KEYS = {"consumer_roles"}   # governance.schema only with governance.mode ap
 GOV_USE_KEYS = {"classification_profile", "pii_tag", "masking_policy", "row_access_policy", "contact_schema"}
 # keys that moved under governance.use when the skill started creating governance objects itself
 GOV_MOVED = GOV_USE_KEYS | {"privileged_role"}
-LAKE_KEYS = {"database", "loaded_by", "match_threshold", "low_cardinality"}   # estate file lake: (section 02 part D)
+LAKE_KEYS = {"database", "schemas", "loaded_by", "match_threshold", "low_cardinality", "sample"}   # estate file lake: (section 02 part D)
 HARNESS_KEYS = {"simulated_clock", "off_limits", "exclude_databases_like", "advance_note"}
 SCOPE_KEYS = {"views", "max_business_dates", "note"}
 PROFILE_ROLES = ("original_sql", "statement_log", "job_log", "business_date_clock", "calendar", "deployment_log", "load_history")
@@ -287,6 +287,18 @@ def validate_lake(rs, prof=None):
     lc = lk.get("low_cardinality", 20)
     if not isinstance(lc, int) or lc < 0:
         e.append("runspec.lake.low_cardinality must be a whole number >= 0")
+    sch = lk.get("schemas")
+    if sch is not None and not (isinstance(sch, list) and all(IDENT.match(str(x)) for x in sch)):
+        e.append("runspec.lake.schemas must be a list of schema names (the schemas that hold the hydrated feeds)")
+    sm = lk.get("sample") or {}
+    if not isinstance(sm, dict) or set(sm) - {"months_back", "key_percent", "min_keys"}:
+        e.append("runspec.lake.sample takes months_back, key_percent and min_keys only")
+    elif not (isinstance(sm.get("min_keys", 2000), int) and sm.get("min_keys", 2000) >= 0):
+        e.append("runspec.lake.sample.min_keys must be a whole number >= 0")
+    elif not (isinstance(sm.get("months_back", 6), int) and 1 <= sm.get("months_back", 6) <= 120):
+        e.append("runspec.lake.sample.months_back must be a whole number of months, 1 to 120")
+    elif not (isinstance(sm.get("key_percent", 5), (int, float)) and 0 < sm.get("key_percent", 5) <= 100):
+        e.append("runspec.lake.sample.key_percent must be a number in (0, 100]")
     return e
 
 
@@ -345,6 +357,35 @@ def validate_storage(rs):
     return e
 
 
+TARGET_MODEL_KEYS = {"source", "name", "version", "owner"}
+TABLE_FQN = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*\.[A-Za-z_][A-Za-z0-9_$]*\.[A-Za-z_][A-Za-z0-9_$]*$")
+
+
+def validate_target_model(rs):
+    """The optional target_model: block: the customer's target logical data model (scripts/ldm.py). source is a
+    .csv / .xlsx / .yaml file in the package or a table DB.SCHEMA.TABLE."""
+    tm = rs.get("target_model")
+    if tm is None:
+        return []
+    if not isinstance(tm, dict):
+        return ["runspec.target_model must be {source, name, version, owner} (or remove it to run without a target model)"]
+    e = [f"runspec.target_model has unknown key {k} (allowed: {sorted(TARGET_MODEL_KEYS)})" for k in sorted(set(tm) - TARGET_MODEL_KEYS)]
+    src, name = str(tm.get("source") or ""), str(tm.get("name") or "")
+    if not name.strip():
+        e.append("runspec.target_model needs name (the model's name, e.g. the customer's LDM title)")
+    if not src:
+        e.append("runspec.target_model needs source (a .csv, .xlsx or .yaml file in the package, or a table DB.SCHEMA.TABLE)")
+    elif _os.path.splitext(src)[1].lower() in (".csv", ".xlsx", ".yaml", ".yml"):
+        if not pkg_path(src).exists():
+            e.append(f"runspec.target_model.source {src} does not exist (paths are relative to the package)")
+    elif not TABLE_FQN.match(src):
+        e.append(f"runspec.target_model.source {src!r} must be a .csv, .xlsx or .yaml file or a table DB.SCHEMA.TABLE")
+    for k in ("version", "owner"):
+        if k in tm and (tm[k] is None or isinstance(tm[k], (dict, list)) or not str(tm[k]).strip()):
+            e.append(f"runspec.target_model.{k} must be text")
+    return e
+
+
 ICEBERG_BAD_TYPES = [   # contract data types an Iceberg table cannot hold (references/snowflake_gotchas.md, Iceberg)
     (re.compile(r"^(varchar|string|text|char)\s*\(\s*(?!134217728\s*\))\d+\s*\)$", re.I),
      "strings take no length on Iceberg: use varchar"),
@@ -369,6 +410,7 @@ def validate_framework_runspec(fw, rs, prof=None, pr=None):
     e += validate_lake(rs, prof)
     e += validate_locations(rs)
     e += validate_storage(rs)
+    e += validate_target_model(rs)
     for k in FRAMEWORK_RUNSPEC_KEYS - set(rs):
         e.append(f"framework run spec missing {k}")
     for k in LEGACY_KEYS - set(rs.get("legacy", {})):
@@ -444,6 +486,7 @@ def validate(fw, rs, prof=None):
     e += validate_lake(rs, prof)
     e += validate_locations(rs)
     e += validate_storage(rs)
+    e += validate_target_model(rs)
     for k in RUNSPEC_KEYS - set(rs):
         e.append(f"runspec missing {k}")
     for sect, keys in (("legacy", LEGACY_KEYS), ("target", TARGET_KEYS), ("governance", GOV_KEYS)):

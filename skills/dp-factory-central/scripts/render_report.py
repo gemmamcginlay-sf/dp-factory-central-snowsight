@@ -21,8 +21,9 @@ import sys
 import yaml
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
-from common import PKG, SKILL_DIR, SECTION_GATE, location, fmt_at, framework_path, is_framework_mode, load, sections_for  # noqa: E402
-from render_gate import BAD, OK, WARN, inline, load_glossary, md_to_html  # noqa: E402
+from common import PKG, SKILL_DIR, location, fmt_at, framework_path, is_framework_mode, load, sections_for  # noqa: E402
+from render_gate import (BAD, OK, WARN, QID_CSS, STAGES, canon_gate, gate_approvals, inline, load_glossary, md_to_html,  # noqa: E402
+                         qid_marks, res_anchor, section_card)
 
 STEPS = {   # section -> (tab title, what the step shows, documents in <RUN>, gate card)
     "00": ("Framework", "The estate's data model and the framework every product follows",
@@ -113,14 +114,32 @@ ol.finds{padding-left:22px}ol.finds li{margin:0 0 14px}ol.finds li div{margin:2p
 #zoom{display:none;position:fixed;inset:0;background:rgba(13,43,62,.55);z-index:50;cursor:zoom-out;padding:3vh 2vw}
 #zoom.on{display:block}#zoom .zbody{background:#fff;border-radius:12px;width:100%;height:100%;overflow:auto;padding:16px}
 #zoom svg{max-width:none!important;width:auto!important;height:auto;min-width:900px}
-@media(max-width:760px){.title span,.chips{display:none}}
-@media print{header nav.tabs{display:none}.panel{display:block;page-break-before:always}}
+.tbl{max-height:70vh;overflow:auto}.tbl thead th{position:sticky;top:0;z-index:2}.tbl thead tr>:first-child{z-index:3}
+h2.step{font-size:24px;border-top:3px solid var(--blue);padding-top:18px;margin-top:40px}
+.filter{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted);margin:0 0 8px}.filter select{font:inherit;max-width:420px}
+.res-sel{display:flex;gap:6px;align-items:center;margin:6px 0}.res-sel code{flex:1;overflow-x:auto;white-space:nowrap}.res-sel button{font-size:12px;cursor:pointer}
+@media(max-width:760px){.title span,.chips .chip:not(.keep){display:none}}
+@media print{header nav.tabs,.filter,.res-sel button{display:none}.panel{display:block;page-break-before:always}details{display:block}
+.tbl{max-height:none;overflow:visible}}
 """
 
 
 # ---------------------------------------------------------------- reading the run's documents
+_FW = {}   # the framework, set by build()
+_EV = {}   # the run's evidence, set by build(): every run file read for the report has its result references filled
+
+
 def read(p):
-    return p.read_text() if p and p.exists() else ""
+    if not (p and p.exists()):
+        return ""
+    t = p.read_text()
+    if _EV and p.suffix == ".md" and "{{" in t:
+        import evidence as E
+        problems = []
+        t = E.fill_refs(t, _EV, problems)
+        for x in dict.fromkeys(problems):   # each missing result once per file
+            warn(f"{p.name}: {x}")
+    return t
 
 
 def tables(md):
@@ -373,9 +392,62 @@ def card(title, body, note="", wide=False):
             + (f"<div class='note'>{note}</div>" if note else "") + "</div>") if body else ""
 
 
+BIG_DIAGRAM = 60   # nodes: above this a diagram gets a node filter and its edges as a table
+
+
+def diagram_lines(src):
+    """[kind, line, ids] per line of a flowchart: 'e' an edge (ids: its [from, to] pairs), 'n' a node definition, 'o' anything else."""
+    out = []
+    for raw in src.strip().splitlines():
+        s = raw.strip()
+        if re.search(r"-\.->|-->|---", s) and not s.startswith("%%"):
+            _, es, _, _ = parse_flowchart("flowchart\n" + s)
+            out.append(["e", raw, [list(e) for e in es]])
+            continue
+        m = NODE.match(s)
+        if m and (m.group(2) or m.group(3) or m.group(4)) and not s.startswith(("subgraph", "direction", "classDef", "class ", "style ")):
+            out.append(["n", raw, [m.group(1)]])
+        else:
+            out.append(["o", raw, []])
+    return out
+
+
+def big_diagram(src):
+    """(filter html, edges-table html) for a diagram over BIG_DIAGRAM nodes; ('', '') otherwise."""
+    head = src.strip().split("\n")
+    kind = next((l.strip().split()[0].lower() for l in head if l.strip() and not l.strip().startswith("%%")), "")
+    if kind in ("flowchart", "graph"):
+        body = "\n".join(l for l in head if not l.strip().startswith("%%"))
+        nodes, edges, groups, _ = parse_flowchart(body)
+        edges = [(a, b, "") for a, b in edges]
+    elif kind == "erdiagram":
+        nodes, edges = parse_er(src.strip())
+        groups = {}
+    else:
+        return "", ""
+    if len(nodes) <= BIG_DIAGRAM:
+        return "", ""
+    lab = lambda n: (nodes.get(n) or {}).get("label", n)
+    rows = [[lab(a), lab(b), e] for a, b, e in edges]
+    table = folded(f"Edges as a table ({len(rows)})", html_table(["From", "To", "Label"] if kind == "erdiagram" else ["From", "To", ""], rows))
+    if kind != "flowchart" and kind != "graph":
+        return "", table
+    pick_ = sorted(((n, lab(n)) for n, v in nodes.items() if re.search(r"REPORT|LANDING|FEED", f"{n} {v.get('group') or ''} {groups.get(v.get('group'), '')}", re.I)),
+                   key=lambda x: x[1].lower())
+    if not pick_:
+        return "", table
+    opts = "".join(f"<option value='{esc(n)}'>{esc(l)}</option>" for n, l in pick_)
+    filt = (f"<div class='filter'><label>Show one feed or report, upstream and downstream: <select class='dfilter'>"
+            f"<option value=''>All ({len(nodes)} nodes)</option>{opts}</select></label></div>")
+    return filt, table
+
+
 def mmd(src, natural=False):
-    """A Mermaid diagram; natural=True keeps it at its drawn size and scrolls sideways (large lineage graphs)."""
-    return f"<div class='diagram{' natural' if natural else ''}'><pre class='mermaid'>{esc(src.strip())}</pre></div>"
+    """A Mermaid diagram; natural=True keeps it at its drawn size and scrolls sideways (large lineage graphs). Over BIG_DIAGRAM
+    nodes it gets a filter (one feed or report and what is up- and downstream of it) and its edges as a folded table."""
+    filt, table = big_diagram(src)
+    data = f" data-lines='{esc(json.dumps(diagram_lines(src)))}'" if filt else ""
+    return (filt + f"<div class='diagram{' natural' if natural else ''}'{data}><pre class='mermaid'>{esc(src.strip())}</pre></div>" + table)
 
 
 
@@ -401,6 +473,9 @@ def framework_er(fw):
     lines = ["erDiagram"]
     for n, m in models.items():
         attrs = "".join(f'\n        string {mid(k)} PK' for k in m.get("keys") or [])
+        attrs += "".join(f'\n        {mid(str(a.get("type", "string")).split("(")[0].lower()) if isinstance(a, dict) else "string"} '
+                         f'{mid(a.get("name") if isinstance(a, dict) else a)}' for a in m.get("attributes") or []
+                         if (a.get("name") if isinstance(a, dict) else a) not in (m.get("keys") or []))
         lines.append(f"    {mid(n)} {{{attrs or chr(10) + '        string key'}\n    }}")
     for pr in procs:
         fks = []
@@ -613,6 +688,40 @@ def project_root(run):
     return PKG / c.get("run_dir", "runs/central") / "dbt"
 
 
+def ai_vs_bi_saved(ev):
+    """AI vs BI from RUN.ANALYSIS_RESULTS (ai_vs_bi.py): {ai_vs_bi: [{id, role, question, bi, ai}], adversarial: [...]}."""
+    R = ev.get("_RESULTS") or {}
+    out = {"ai_vs_bi": [], "adversarial": []}
+    for rid, r in sorted(R.items()):
+        m = re.match(r"ai_vs_bi__(.+?)__(.+)__(bi|ai|adv)$", rid) or re.match(r"ai_vs_bi_(.+?)_(.+)_(bi|ai|adv)$", rid)
+        if not m:
+            continue
+        qid, role, part = m.groups()
+        question = re.sub(r"^(BI|AI|adversarial): ", "", r.get("purpose") or "")
+        if part == "bi":
+            item = next((x for x in out["ai_vs_bi"] if x["id"] == qid and x["role"] == role), None)
+            if not item:
+                item = {"id": qid, "role": role, "question": question, "ai": {}}
+                out["ai_vs_bi"].append(item)
+            item["bi"] = [list(x.values()) for x in r["rows"]]
+        else:
+            raw = next(iter((r["rows"] or [{}])[0].values()), "") if r["rows"] else ""
+            try:
+                j = json.loads(raw) if isinstance(raw, str) else raw or {}
+                ans = " ".join(c.get("text", "") for c in j.get("content", []) if c.get("type") == "text").strip()
+            except (TypeError, ValueError, AttributeError):
+                ans = str(raw)[:1500]
+            if part == "adv":
+                out["adversarial"].append({"id": qid, "role": role, "question": question, "ai": {"answer": ans}})
+            else:
+                item = next((x for x in out["ai_vs_bi"] if x["id"] == qid and x["role"] == role), None)
+                if not item:
+                    item = {"id": qid, "role": role, "question": question, "bi": []}
+                    out["ai_vs_bi"].append(item)
+                item["ai"] = {"answer": ans}
+    return out if out["ai_vs_bi"] or out["adversarial"] else {}
+
+
 def dbt_models(run):
     """{model: {layer, materialized, description, columns, tests}} from the estate's one project: SQL configs, dbt_project.yml defaults, YAML."""
     root = project_root(run)
@@ -676,8 +785,19 @@ def test_inventory(run):
 
 
 def build_results(run):
-    """One row per dbt run saved in <RUN>/build/*.json: file, command, the dbt 'Done.' line."""
+    """One row per dbt run: from RUN.ANALYSIS_RESULTS (result ids dbt_<file>), else the older <RUN>/build/*.json."""
     rows = []
+    for rid, r in sorted((_EV.get("_RESULTS") or {}).items()):
+        if not rid.startswith("dbt_"):
+            continue
+        out = " ".join(str(v) for x in r["rows"] for v in (x or {}).values())
+        done = re.search(r"Done\. (PASS=\d+ WARN=\d+ ERROR=\d+ SKIP=\d+ TOTAL=\d+)", out)
+        fail = re.search(r"DBT job failed[^\\\n│]*", out)
+        m = re.search(r"args\s*=\s*'(\w+)", read(run / (r.get("sql_file") or "x")))
+        rows.append([rid[4:], m.group(1) if m else "", (done.group(1) if done else fail.group(0)[:80] if fail else "see the saved result")
+                     + f" (query {r.get('query_id') or ''})"])
+    if rows:
+        return rows
     for p in sorted((run / "build").glob("*.json")) if (run / "build").exists() else []:
         t = p.read_text()
         done = re.search(r"Done\. (PASS=\d+ WARN=\d+ ERROR=\d+ SKIP=\d+ TOTAL=\d+)", t)
@@ -689,35 +809,31 @@ def build_results(run):
     return rows
 
 
-def objects_card(run):
-    """build/objects.csv (build/o01_objects.sql): every object in the target with rows, size and columns, joined to the dbt YAML."""
-    p = run / "build/objects.csv"
+def objects_card(run, ev=None):
+    """RUN.BUILD_OBJECTS (build/o01_objects.sql): every object in the target with rows, size and columns, joined to the dbt YAML."""
+    objs = (ev or {}).get("BUILD_OBJECTS") or []
     models = dbt_models(run)
-    if not p.exists():
+    if not objs:
         if models:
-            warn("build/objects.csv missing: run build/o01_objects.sql after the build for row counts")
+            warn("no BUILD_OBJECTS rows for this run: run build/o01_objects.sql after the build for row counts")
         rows = [[k, v["layer"], v["materialized"], "", str(v["columns"]), str(v["tests"]), "yes" if v["contract"] else "", v["description"][:140]]
                 for k, v in models.items()]
     else:
-        import csv
         rows = []
-        for r in csv.DictReader(p.read_text().splitlines()):
-            name = r["TABLE_NAME"].lower()
-            sch = r["TABLE_SCHEMA"]
-            loc = (r.get("LOCATION") or "").lower()   # o01_objects.sql names each block's location: schemas may be any name
-            layer = ({"fdp": "FDP", "bdp": "BDP", "uc": "UC", "facade": "FACADE",
-                      "semantic": "SEMANTIC"}.get(loc) if loc else None) or \
-                {"FACADE_STAGE": "FACADE"}.get(sch, sch if sch in ("FDP", "BDP", "UC", "SEMANTIC") else "FACADE")
+        for r in sorted(objs, key=lambda r: (r.get("location") or "", r["object_name"])):
+            name = r["object_name"].lower()
+            loc = (r.get("location") or "").lower()   # o01_objects.sql names each block's location: schemas may be any name
+            layer = {"fdp": "FDP", "bdp": "BDP", "uc": "UC", "facade": "FACADE", "semantic": "SEMANTIC"}.get(loc, loc.upper() or r["schema_name"])
             m = models.get(name, {})
-            rows.append([f"{r.get('DB') + '.' if r.get('DB') else ''}{sch}.{r['TABLE_NAME']}", layer, m.get("materialized") or r["TABLE_TYPE"].lower(),
-                         f"{int(r['ROW_COUNT']):,}" if r.get("ROW_COUNT") else "view", r["COLUMNS"], str(m.get("tests", "")),
-                         "yes" if m.get("contract") else "", (r.get("COMMENT") or m.get("description", ""))[:140]])
+            rows.append([f"{r['database_name']}.{r['schema_name']}.{r['object_name']}", layer, m.get("materialized") or r["object_type"].lower(),
+                         f"{int(r['row_count']):,}" if r.get("row_count") is not None else "view", str(r.get("column_count") or ""),
+                         str(m.get("tests", "")), "yes" if m.get("contract") else "", (r.get("comment") or m.get("description", ""))[:140]])
     if not rows:
         return ""
     per = collections.Counter(r[1] for r in rows)
     return card(f"Objects built ({len(rows)}: " + ", ".join(f"{k} {n}" for k, n in per.items()) + ")",
                 html_table(["Object", "Layer", "Materialised", "Rows", "Columns", "Tests", "Contract", "What it holds"], rows),
-                "From the target database after the build (build/objects.csv) and the dbt YAML.", wide=True)
+                "Measured in the target after the build (RUN.BUILD_OBJECTS, build/o01_objects.sql) and the dbt YAML.", wide=True)
 
 
 def details_cards(run, gate_file, skip=()):
@@ -821,11 +937,13 @@ def semantic_cards(run):
                 ["Sample questions", " · ".join(x.get("question", "") for x in ins.get("sample_questions") or [])]]
         out.append(card("Agent", html_table(["", ""], rows), "", wide=True))
     j = sem / "ai_vs_bi.json"
-    if j.exists():
+    d = ai_vs_bi_saved(_EV)
+    if not d and j.exists():   # runs before the results were saved to RUN.ANALYSIS_RESULTS
         try:
             d = json.loads(j.read_text())
         except ValueError:
             d = {}
+    if d:
         grid = collections.OrderedDict()
         for x in d.get("ai_vs_bi") or []:
             bi = x.get("bi")
@@ -887,15 +1005,11 @@ def evidence_cards(run):
     return out
 
 
-def delivered_card(run, rs):
-    """What a consumer or the next team can use: the objects in Snowflake by kind."""
-    p = run / "build/objects.csv"
+def delivered_card(run, rs, ev=None):
+    """What a consumer or the next team can use: the objects in Snowflake by kind (RUN.BUILD_OBJECTS)."""
     rows = []
-    if p.exists():
-        import csv
-        db0 = (rs.get("target") or {}).get("database", "")
-        kinds = collections.Counter((r.get("DB") or db0, r["TABLE_SCHEMA"], r["TABLE_TYPE"]) for r in csv.DictReader(p.read_text().splitlines()))
-        rows += [[f"{d}.{s}", t.lower(), str(n)] for (d, s, t), n in kinds.items()]
+    kinds = collections.Counter((r["database_name"], r["schema_name"], r["object_type"]) for r in (ev or {}).get("BUILD_OBJECTS") or [])
+    rows += [[f"{d}.{s}", t.lower(), str(n)] for (d, s, t), n in kinds.items()]
     sem = run / "semantic"
     for y, sv in semantic_views(sem) if sem.exists() else []:
         rows.append([sv.get("fqn") or f"{location(rs, None, 'semantic')}.{sv.get('name', '')}", "semantic view", "1"])
@@ -959,8 +1073,8 @@ def model_graph(run, fw):
     return "\n".join(g)
 
 
-def visuals_05(run, fw):
-    out = [objects_card(run)]
+def visuals_05(run, fw, ev=None):
+    out = [objects_card(run, ev)]
     graph = model_graph(run, fw)
     if graph:
         out.append(card("Model graph", mmd(graph), "The estate's one project, limited to this product: its BDP, use-case "
@@ -1036,7 +1150,8 @@ def visuals_09(run, fw, state):
     ap = (state or {}).get("approvals", [])
     if not ap:
         return []
-    rows = "".join(f"<tr><td>{esc(fmt_at(a['at']))}</td><td>{esc(a['gate'])}</td>"
+    rows = "".join(f"<tr><td>{esc(fmt_at(a['at']))}</td><td>{esc(canon_gate(a['gate']))}"
+                   + (f" <span class='note'>(recorded as {esc(a['gate'])})</span>" if canon_gate(a['gate']) != a['gate'] else "") + "</td>"
                    f"<td><span class='badge {'b-ok' if a['decision'].startswith('APPROVED') else 'b-bad'}'>{esc(a['decision'])}</span></td>"
                    f"<td>{esc(a.get('user') or a['role'])}</td><td>{inline(a.get('note', ''))}</td></tr>" for a in ap)
     return [card("Who decided what", f"<div class='tbl'><table><thead><tr><th>When</th><th>Gate</th><th>Decision</th><th>By</th><th>Note</th></tr></thead><tbody>{rows}</tbody></table></div>", wide=True)]
@@ -1044,7 +1159,7 @@ def visuals_09(run, fw, state):
 
 # ---------------------------------------------------------------- page assembly
 def gate_state(state, gate):
-    ds = [a for a in (state or {}).get("approvals", []) if a["gate"] == gate]
+    ds = gate_approvals(state, gate)
     return (ds[-1]["decision"], ds[-1]) if ds else ("OPEN", None)
 
 
@@ -1139,10 +1254,148 @@ def gate_decisions_card(gmd, title="Decided at this gate"):
                 "The options and their consequences are on the gate card.", wide=True)
 
 
+def rests_on(c):
+    """A conclusion's rests_on as a list of {kind, id, column} (the variant may arrive as JSON text)."""
+    r = c.get("rests_on") or c.get("REST_ON") or []
+    if isinstance(r, str):
+        try:
+            r = json.loads(r)
+        except ValueError:
+            return []
+    return [x for x in r if isinstance(x, dict)] if isinstance(r, list) else []
+
+
+def evidence_links(c):
+    """Links to the Results-tab cards a conclusion rests on."""
+    out = []
+    for x in rests_on(c):
+        i = str(x.get("id") or "")
+        rid = f"L-{i}" if str(x.get("kind", "R")).upper() == "L" else i
+        if i:
+            out.append(f"<a href='#{res_anchor(rid)}'>{esc(i)}{'.' + esc(x['column']) if x.get('column') else ''}</a>")
+    return ", ".join(out)
+
+
 def decisions_table_card(run):
     t = table_with(read(run / "design/design_decisions.md"), "today", "proposed")
-    return card("How each problem was answered: today, proposed, why", html_table(t[0], t[1]),
-                "The problems are listed on the Today tab; each decision (DD) here answers one. Gate cards and the evidence cite these ids.", wide=True) if t else ""
+    if not t:
+        return ""
+    h, rows = t[0], t[1]
+    C = {str(c.get("conclusion_id")): c for c in _EV.get("CONCLUSIONS") or []}
+    head = "".join(f"<th>{esc(plain(x))}</th>" for x in h) + ("<th>Evidence</th>" if C else "")
+    body = ""
+    for r in rows:
+        i = plain(r[0]) if r else ""
+        anchor = f" id='{esc(slug(i))}'" if re.fullmatch(r"DD-\d+", i) else ""
+        body += (f"<tr{anchor}>" + "".join(f"<td>{esc(plain(x))}</td>" for x in r)
+                 + (f"<td>{evidence_links(C[i]) if i in C else ''}</td>" if C else "") + "</tr>")
+    return card("How each problem was answered: today, proposed, why", f"<div class='tbl'><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>",
+                "The problems are listed on the Today tab; each decision (DD) here answers one. Gate cards and the evidence cite these ids."
+                + (" Evidence: the saved results each decision rests on (RUN.CONCLUSIONS), on the Results tab." if C else ""), wide=True)
+
+
+def conclusions_card():
+    """RUN.CONCLUSIONS as a card (evidence.conclusions_md), when the evidence module has it."""
+    import evidence as E
+    f = getattr(E, "conclusions_md", None)
+    md = f(_EV) if f and _EV.get("CONCLUSIONS") else ""
+    return card("Conclusions", md_to_html(re.sub(r"^### .*$", "", md, flags=re.M))[0],
+                "Each decision, assumption, rule, gap and parity difference, its status and the saved results it rests on.", wide=True) if md else ""
+
+
+def contract_er(run, fw=None):
+    """erDiagram with every attribute, from the dbt YAML: the domain's BDP and use-case models and the central models
+    they join (contracts or their EDP models). Types from data_type, PK from meta.primary_key, FK and the lines from the
+    relationships tests. Empty until the models are written (section 03)."""
+    import evidence as E
+    c = (fw or {}).get("central") or {}
+    roots = [run / "dbt"]
+    croot = run / "central" / "dbt" if (run / "central" / "dbt").exists() else (PKG / c["run_dir"] / "dbt" if c.get("run_dir") else None)
+    if croot:
+        roots.append(croot)
+    docs = {}   # (layer, name) -> model: the same name in two layers is two models
+    for root in roots:
+        for y in sorted((root / "models").rglob("*.yml")) if (root / "models").exists() else []:
+            layer = y.relative_to(root / "models").parts[0].upper() if len(y.relative_to(root / "models").parts) > 1 else ""
+            if layer in ("FACADE", "FDP"):
+                continue
+            try:
+                doc = yaml.safe_load(y.read_text()) or {}
+            except yaml.YAMLError:
+                continue
+            for m in doc.get("models") or []:
+                if isinstance(m, dict) and m.get("name"):
+                    docs.setdefault((layer, m["name"]), m)
+    return er_from_docs(docs)
+
+
+DOMAIN_LAYERS = ("BDP", "UC", "USE_CASE")
+PARENT_ORDER = ("BDP", "UC", "USE_CASE", "CONTRACT", "PUBLISHED", "EDP", "")
+
+
+def er_from_docs(docs):
+    """erDiagram source from {(layer, name): dbt model YAML}: the domain-layer models and the models their relationships tests
+    point to (`to:` or `arguments: {to:}`). A name in two layers is drawn as <layer>_<name>."""
+    import evidence as E
+    names = collections.Counter(n for _, n in docs)
+    node = lambda k: k[1] if names[k[1]] <= 1 else f"{k[0].lower() or 'model'}_{k[1]}"
+    rank = lambda k: PARENT_ORDER.index(k[0]) if k[0] in PARENT_ORDER else 99
+
+    def find(name):   # the model a relationship names: domain layers first
+        ks = sorted((k for k in docs if k[1] == name), key=lambda k: (rank(k), k))
+        return ks[0] if ks else ("", name)
+    dom = sorted(k for k in docs if k[0] in DOMAIN_LAYERS)
+    if not dom:
+        return ""
+    tgt = re.compile(r"(?:ref\(\s*['\"](\w+)['\"]\s*\)|source\(\s*['\"]\w+['\"]\s*,\s*['\"](\w+)['\"]\s*\))")
+    rels, need, fks = [], set(dom), {}
+    for k in dom:
+        for col in docs[k].get("columns") or []:
+            if not (isinstance(col, dict) and col.get("name")):
+                continue
+            for t in col.get("data_tests") or col.get("tests") or []:
+                r = t.get("relationships") if isinstance(t, dict) else None
+                if not isinstance(r, dict):
+                    continue
+                m = tgt.search(str(r.get("to") or (r.get("arguments") or {}).get("to") or ""))
+                if m:
+                    parent = find(m.group(1) or m.group(2))
+                    rels.append((node(parent), node(k), col["name"]))
+                    fks.setdefault(k, set()).add(col["name"])
+                    need.add(parent)
+    models = {}
+    for k in sorted(need, key=lambda k: (rank(k), k)):
+        m = docs.get(k) or {"columns": []}
+        pk = set(((m.get("config") or {}).get("meta") or m.get("meta") or {}).get("primary_key") or [])
+        cols = [c for c in m.get("columns") or [] if isinstance(c, dict) and c.get("name")]
+        models[node(k)] = [(c["name"], c.get("data_type"), "PK" if c["name"] in pk else ("FK" if c["name"] in fks.get(k, ()) else ""),
+                            " ".join(plain(str(c.get("description") or "")).split())[:40]) for c in cols] \
+            or [("key", "string", "PK", "columns not in this project")]
+    return E.er_from_models(models, sorted(set(rels)))
+
+
+def mapping_er(run):
+    """Before the build: erDiagram from design/mapping.yaml, every mapped column; keys from their names (_sk, _identifier)."""
+    import evidence as E
+    try:
+        mp = (yaml.safe_load(read(run / "design/mapping.yaml")) or {}).get("models") or {}
+    except yaml.YAMLError:
+        return ""
+    if not mp or not isinstance(mp, dict):
+        return ""
+    dims = sorted(n for n in mp if n.startswith(("dim_", "ref_")))
+    models, rels = {}, []
+    for n, cols in sorted(mp.items()):
+        rows = []
+        for c in cols or []:
+            col = c.get("column", "")
+            parent = next((d for d in dims if d != n and col == d.split("_", 1)[1] + "_sk"), None)
+            key = "PK" if n in dims and col.endswith("_sk") and col == n.split("_", 1)[1] + "_sk" else ("FK" if parent else "")
+            if parent:
+                rels.append((parent, n, col))
+            rows.append((col, c.get("type") or "string", key, ""))
+        models[n] = rows
+    return E.er_from_models(models, rels)
 
 
 def model_cards(run, ev=None):
@@ -1152,9 +1405,18 @@ def model_cards(run, ev=None):
     if not dm:
         return []
     srcs = mermaid_blocks(dm)
-    out = [card("The proposed model: facts and dimensions", mmd(srcs[0]),
-                "Lines are joins; the fact's key is business date + account. Shared dimensions (dim_account, fct_fx_rate) "
+    er = contract_er(run, _FW) or mapping_er(run)
+    if er:
+        srcs = [er] + srcs[1:]
+    out = [card("The proposed model: every table and attribute", mmd(srcs[0], natural=True),
+                "Every column with its type; PK the table's key, FK a key to the table the line joins. Drawn from the dbt contracts once the models "
+                "are written, before that from design/mapping.yaml. Central BDPs (dim_account, fct_fx_rate) "
                 "are shared BDPs in models/bdp/shared/.", wide=True)] if srcs else []
+    e2e = E.end_to_end_mmd(ev or {})
+    if e2e:
+        out.append(card("End to end: today and the product, table by table", mmd(e2e, natural=True),
+                        "Both paths start at the same landing feeds and end at the same reports: today's batch (jobs, marts, views) "
+                        "and the product as designed (FDP to semantic view). Scroll sideways to follow a feed.", wide=True))
     lin = E.design_lineage_mmd(ev or {})
     if lin:
         out.append(card("Where each part lives: every feed to every report, as designed", mmd(lin, natural=True), E.design_lineage_note(ev or {}) + " Scroll sideways to follow a feed.", wide=True))
@@ -1170,7 +1432,14 @@ def model_cards(run, ev=None):
 
 
 def today_flow_card(run):
-    """Today's flow, left to right (feeds -> jobs -> marts -> views -> reports), at its drawn size: the card scrolls sideways."""
+    """Today's flow at table level, left to right (feeds -> jobs -> staging -> marts -> views -> reports): drawn from
+    RUN.ESTATE_LINEAGE, else the flow in source_to_target.md. The card scrolls sideways."""
+    import evidence as E
+    lin = E.today_lineage_mmd(_EV)
+    if lin:
+        return card("How data flows today, table by table", mmd(lin, natural=True),
+                    "Every landing feed, batch job, staging table, mart, consumer view and report, from RUN.ESTATE_LINEAGE "
+                    "(GET_LINEAGE and the batch SQL). Scroll sideways to follow a feed.", wide=True)
     srcs = mermaid_blocks(read(run / "analysis/source_to_target.md"))
     if not srcs:
         return ""
@@ -1225,17 +1494,19 @@ def groups_for(sec, run, rs, fw, state, gmd, ev=None):
     """(title, cards) in reading order. Each number appears once: the evidence tables are the source, the gate card adds the decisions."""
     import evidence as E
     ev = ev or {}
-    gf = STEPS[sec][3]
+    gf = section_card(run, sec)[0]
     d = details_cards(run, gf) if gf else []
     if sec == "00":
         return [("The data model", data_model(run)), ("Source to target", source_to_target(run)),
                 ("The framework", visuals_00(run, fw)), ("Audit", [checks_folded(run, gf)])]
     if sec == "01":
-        return [("What this product replaces", visuals_01(run) + [card("The reports", "<p>The 10 reports these views serve, and whether each can move, are on the "
-                                                                    "<a href='#overview' data-go='overview'>Overview</a> and in tab <a href='#s04' data-go='s04'>04</a>.</p>")]),
+        n_rep = (E.facts(ev).get("reports_total") or {}).get("value_num")
+        n_rep = int(float(n_rep)) if n_rep is not None else len(ev.get("REPORT_MIGRATION") or [])
+        return [("What this product replaces", visuals_01(run) + [card("The reports", f"<p>The {str(n_rep) + ' ' if n_rep else ''}reports these views serve, and whether each can move, are on the "
+                                                                    "<a href='#overview' data-go='overview'>Overview</a> and in <a href='#s04' data-go='s04'>04</a>.</p>")]),
                 ("Decisions", [gate_decisions_card(gmd)]), ("Audit", [checks_folded(run, gf)])]
     if sec == "02":
-        return [("How each problem was answered", [decisions_table_card(run)]),
+        return [("How each problem was answered", [decisions_table_card(run), conclusions_card()]),
                 ("The proposed model", model_cards(run, ev) + ev_cards(E.model_notes_md(ev))),
                 ("From each legacy column to the new model", [legacy_to_target_card(run)] + ev_cards(E.lineage_md(ev))),
                 ("One report, end to end", ev_cards(E.trace_md(ev))),
@@ -1248,7 +1519,7 @@ def groups_for(sec, run, rs, fw, state, gmd, ev=None):
                            if table_with(read(run / "analysis/rules.md"), "layer") else "",
                            checks_folded(run, gf)])]
     if sec == "03":
-        built = visuals_05(run, fw)
+        built = visuals_05(run, fw, ev)
         return [("What was built", ev_cards(E.layers_md(ev)) + [c for c in built if "Model graph" in c]),
                 ("Against the modelling principles", ev_cards(E.principles_md(ev))),
                 ("Changed since the design was approved", pick(d, "corrections", "central diff") + [gate_decisions_card(gmd)]),
@@ -1274,24 +1545,24 @@ def groups_for(sec, run, rs, fw, state, gmd, ev=None):
     if sec == "06":
         return [("Before production", ev_cards(E.open_items_md(ev))),
                 ("Runbook", [runbook_card(rs, fw)]),
-                ("Delivered in Snowflake", [delivered_card(run, rs)]),
+                ("Delivered in Snowflake", [delivered_card(run, rs, ev)]),
                 ("Who decided", visuals_09(run, fw, state)),
                 ("What was not demonstrated", [c for c in evidence_cards(run) if "not demonstrated" in c or "Lineage" in c])]
     return [(None, [gate_checks_card(run, gf)])]
 
 
 def step_panel(sec, run, rs, fw, state, ev=None):
-    title, what, docs, gate_file = STEPS[sec]
+    title, what, docs, _ = STEPS[sec]
+    gate_file, g = section_card(run, sec)
     gmd = read(run / "gates" / gate_file) if gate_file else ""
-    g = SECTION_GATE.get(sec)
     dec, last = gate_state(state, g) if g else ("-", None)
     sec_state = (state or {}).get("sections", {}).get(sec, "pending")
-    head = (f"<h1>{sec} · {esc(title)}</h1><p class='lead'>{esc(what)}</p>")
+    head = (f"<h2 class='step' id='s{sec}'>{sec} · {esc(title)}</h2><p class='lead'>{esc(what)}</p>")
     if not gmd and not any((run / d).exists() for d in docs):
         return head + "<div class='empty'>Not reached yet. This tab fills in when the step writes its outputs and gate card.</div>"
     label = {"APPROVED": "Approved", "APPROVED_WITH_EDITS": "Approved with edits", "REJECTED": "Rejected", "OPEN": "Open"}
     badge = {"APPROVED": "b-ok", "APPROVED_WITH_EDITS": "b-ok", "REJECTED": "b-bad"}.get(dec, "b-warn" if g else "b-none")
-    card_link = f" &nbsp;<a href='gates/{gate_file.replace('.md', '.html')}'>Open the gate card →</a>" if gmd else ""
+    card_link = f" &nbsp;<a href='gates/{gate_file.replace('.md', '.html')}'>Open the gate card ({esc(canon_gate(g))}) →</a>" if gmd else ""
     info = (f"<p><span class='badge {badge}'>{esc(label.get(dec, dec) if g else sec_state)}</span>"
             + (f" &nbsp;<span class='note'>answered by {esc(last.get('user') or last['role'])}, {esc(fmt_at(last['at']))}</span>" if last else "")
             + card_link + "</p>")
@@ -1337,10 +1608,10 @@ def overview(run, rs, fw, state, secs, ev=None):
     OPEN_N = len(E.before_production_items(ev or {}))
     cells = []
     for s in secs:
-        g = SECTION_GATE.get(s)
+        gfile, g = section_card(run, s)
         dec, last = gate_state(state, g) if g else ("-", None)
         st = (state or {}).get("sections", {}).get(s, "pending")
-        cls = dec if g and (last or (run / "gates" / (STEPS[s][3] or "")).exists()) else ("done" if st == "done" else "")
+        cls = dec if g and (last or (run / "gates" / gfile).exists()) else ("done" if st == "done" else "")
         when = (f"{esc(last.get('user') or last['role'])}<br>{esc(fmt_at(last['at'], True))}" if last
                 else (("written" + (f"; {OPEN_N} items open" if OPEN_N else "")) if st == "done" else "not started"))
         cells.append(f"<div class='stage {cls}' data-go='s{s}'><div class='s'>STEP {s}</div><div class='t'>{esc(STEPS[s][0])}</div>"
@@ -1351,7 +1622,8 @@ def overview(run, rs, fw, state, secs, ev=None):
         attr = f" data-go='{go}'" if go else ""
         tiles.append(f"<div class='tile'{attr}><div class='n'>{n}</div><div class='t'>{esc(t)}</div></div>")
     ap = (state or {}).get("approvals", [])
-    tile(sum(1 for s in secs if SECTION_GATE.get(s) and gate_state(state, SECTION_GATE[s])[0].startswith("APPROVED")), "gates approved")
+    gates = {section_card(run, s)[1] for s in secs} - {None}
+    tile(sum(1 for g in gates if gate_state(state, g)[0].startswith("APPROVED")), "gates approved")
     if is_framework_mode(rs):
         fw_note = ("<p class='note'><b>This page shows the framework file as it is now:</b> products and shared models later runs "
                    "built are marked built, and contracts they added are included. What gate 00 approved is the gate card and its "
@@ -1380,25 +1652,30 @@ def overview(run, rs, fw, state, secs, ev=None):
             tile(len(t[1]), "parity differences explained", "s04")
     done = [s for s in secs if (state or {}).get("sections", {}).get(s) == "done"]
     nxt = next((s for s in secs if s not in done), None)
-    status = (f"<p class='status'><b>Where we are:</b> {'step ' + done[-1] + ' (' + esc(STEPS[done[-1]][0]) + ') ' + ('approved' if SECTION_GATE.get(done[-1]) else 'written') if done else 'not started'}"
+    status = (f"<p class='status'><b>Where we are:</b> {'step ' + done[-1] + ' (' + esc(STEPS[done[-1]][0]) + ') ' + ('approved' if section_card(run, done[-1])[1] else 'written') if done else 'not started'}"
               + (f"; <b>next:</b> <a href='#s{nxt}' data-go='s{nxt}'>step {nxt}, {esc(STEPS[nxt][0])}</a>" if nxt else "; all steps written" + (f", {OPEN_N} items open before production" if OPEN_N else "")) + "</p>")
     import evidence as E
     ev = ev or {}
     F = E.facts(ev)
     outcome = ""
     if not is_framework_mode(rs) and F:
-        views = [r for r in ev.get("ESTATE_INVENTORY") or [] if r["kind"] == "view" and any(t in str(r["feeds_into"]) for t in ("BO ", "Tableau", "Excel"))]
+        RM = ev.get("REPORT_MIGRATION") or []
+        tools = sorted({str(r.get("tool") or "").strip() for r in RM} - {""})   # the report tools the consumers use
+        views = [r for r in ev.get("ESTATE_INVENTORY") or [] if r["kind"] == "view" and any(t in str(r["feeds_into"]) for t in tools)]
         first = [k for k, _, _ in E.before_production_items(ev)][:2]
-        blocked = [r for r in ev.get("REPORT_MIGRATION") or [] if not r["ready"]]
+        blocked = [r for r in RM if not r["ready"]]
         open_n = int(float((F.get("exceptions_open") or {}).get("value_num") or 0) + float((F.get("carried_open") or {}).get("value_num") or 0))
+        switch_off = bool(RM) and not blocked and not E.before_production_items(ev)
+        la = E.lake_answer(ev)
+        lake_verdict = ("Not yet" if la["blocked"] else ("Yes, with rules" if la["rules"] else "Yes")) if la else "Not measured"
         why = (f"<div class='why'><p><b>What this is.</b> {esc(rs.get('subject_area') or rs['product'])}. Today {len(views)} AIM-V consumer views serve "
                f"{E.fact(F, 'reports_total')} reports (tab <a href='#today' data-go='today'>Today</a>). This run rebuilt the data as Snowflake data products: "
                f"one dbt project: foundational models per feed, and the business data products the reports read.</p>"
-               f"<p><b>Can the views be switched off?</b> Not yet. {E.fact(F, 'reports_ready')} of {E.fact(F, 'reports_total')} reports can move now; "
-               f"{len(blocked)} wait on: " + "; ".join(f"{esc(r['report_id'])} ({esc(E.blocker(r['reason']))})" for r in blocked)
+               f"<p><b>Can the views be switched off?</b> {'Yes' if switch_off else 'Not yet'}. {E.fact(F, 'reports_ready')} of {E.fact(F, 'reports_total')} reports can move now"
+               + (f"; {len(blocked)} wait on: " + "; ".join(f"{esc(r['report_id'])} ({esc(E.blocker(r['reason']))})" for r in blocked) if blocked else "")
                + f". {open_n} items must close before production (below).</p>"
                + (f"<p><b>Cost.</b> One business date builds in {E.fact(F, 'build_seconds_new', 1)} s on Snowflake against {E.fact(F, 'build_seconds_legacy', 1)} s for the legacy batch; credits are not estimated yet (tab 06).</p>" if 'build_seconds_new' in F else "")
-               + (f"<p><b>Can the lake feed it?</b> Not yet. {E.fact(F, 'lake_ready')} of {E.fact(F, 'lake_sources')} landing sources is ready to read from the hydrated lake; "
+               + (f"<p><b>Can the lake feed it?</b> {lake_verdict}. {E.fact(F, 'lake_ready')} of {E.fact(F, 'lake_sources')} landing sources is ready to read from the hydrated lake; "
                   f"{E.fact(F, 'lake_change_requests')} change requests go to the hydration team (tab <a href='#lake' data-go='lake'>Lake readiness</a>). "
                   f"Until then FDP reads the AIM-V landing layer.</p>" if 'lake_sources' in F else "")
                + f"<p><b>What is needed from you.</b> An owner and a date for each item below" + (f", starting with {esc(' and '.join(first))}" if first else "") + ".</p></div>")
@@ -1465,6 +1742,7 @@ def lake_panel(run, rs, ev):
     if not a:
         return head + "<div class='empty'>No lake comparison recorded (the estate file names no lake, or evidence/e14_lake_readiness.sql was not run).</div>"
     verdict = "Not yet" if a["blocked"] else ("Yes, with rules" if a["rules"] else "Yes")
+    hyd = [r["item_id"] for r in ev.get("CARRIED_ITEMS") or [] if r.get("status") == "open" and re.search(r"hydrat|lake", str(r.get("what")), re.I)]
     why = (f"<div class='why'><p><b>The answer: {verdict}.</b> {len(a['ready'])} of {a['sources']} sources can be read from the lake today"
            + (f" ({esc(', '.join(E.sname(s['source']) for s in a['ready']))})" if a["ready"] else "")
            + f"; {len(a['blocked'])} are blocked by {a['blocking']} gaps. Until a source is ready, its FDP model keeps reading the AIM-V landing layer, "
@@ -1472,7 +1750,8 @@ def lake_panel(run, rs, ev):
            f"<p><b>What was compared.</b> Lake <code>{esc(a['lake'])}</code> against the AIM-V landing layer, on the columns the central FDP models read, "
            f"for every business date the product builds. {a['gaps']} gaps found: {a['blocking']} block, {a['rule']} are closed by a rule in FDP, "
            f"{a['none']} are renames only.</p>"
-           "<p><b>What happens next.</b> The hydration team signs this register and takes the change requests below (item C-07). "
+           f"<p><b>What happens next.</b> The hydration team signs this register and takes the change requests below"
+           + (f" (item {esc(', '.join(hyd))})" if hyd else "") + ". "
            "A source moves to the lake only when it is READY and covers every business date, as a central release with parity re-run on the lake.</p></div>")
     tiles = [(f"{len(a['ready'])} of {a['sources']}", "sources ready to read from the lake"),
              (str(a["blocking"]), "blocking gaps: change requests to the hydration team"),
@@ -1481,21 +1760,74 @@ def lake_panel(run, rs, ev):
     body = head + why + "<div class='tiles outcome'>" + "".join(f"<div class='tile'><div class='n'>{esc(x)}</div><div class='t'>{esc(y)}</div></div>" for x, y in tiles) + "</div>"
     groups = [("What we compared", ev_cards(E.lake_compared_md(ev))),
               ("The results", ev_cards(E.lake_results_md(ev))),
+              ("Sample and full history, filters, the load's logic, hypotheses", ev_cards(E.lake_detail_md(ev))),
               ("Gaps, source by source", [(card if st != "READY" else folded)(t, md_to_html(b)[0]) if st == "READY" else card(t, md_to_html(b)[0], wide=True)
                                           for t, b, st in E.lake_gaps_by_source(ev)]),
               ("Rules for FDP", ev_cards(E.lake_rules_md(ev))),
               ("Change requests to the hydration team", ev_cards(E.lake_requests_md(ev))),
-              ("Audit", [folded("Full gap register", doc_html(read(run / "analysis/hydration/register.md"), run)),
+              ("Audit", [folded("Full gap register", md_to_html(E.gap_register_md(ev))[0] if ev.get("LAKE_GAPS")
+                                else doc_html(read(run / "analysis/hydration/register.md"), run)),
                          folded("How it was measured", "<p>D1 the columns the FDP models read (<code>analysis/hydration/demand.yaml</code>); "
                                 "D2 lake columns matched by value fingerprints (<code>q_match_*</code>); D3 rows on the same keys and dates (<code>q_rows_*</code>); "
-                                "D4 history and timing (<code>q_history_*</code>); D5 values on matched keys (<code>q_values_*</code>); D6 each difference explained "
-                                "(<code>q_explain.sql</code>, <code>gaps.yaml</code>); D7 status per source. Counts only; the lake is read-only.</p>")])]
+                                "D3b the values the missing rows share and their amount; D4 history and timing (<code>q_history_*</code>); D5 values on matched keys (<code>q_values_*</code>); D5b the load's logic found from the data; D6 each explanation tested "
+                                "(<code>q_explain_*</code>: lookups, formulas, conditions; <code>q_hyp_*</code>: hypotheses; "
+                                         "<code>gaps.yaml</code>); D7 status per source. A sample first, then the full history. "
+                                         "Every result is in RUN.LAKE_RESULTS with its query id (Results tab). Counts only; the lake is read-only.</p>")])]
     groups = [(t, [c for c in cs if c]) for t, cs in groups]
     body += "<nav class='jump'>" + "".join(f"<a href='#lake-{slug(t)}' data-jump='lake-{slug(t)}'>{esc(t)}</a>" for t, cs in groups if cs) + "</nav>"
     for t, cs in groups:
         if cs:
             body += f"<h2 class='sec' id='lake-{slug(t)}'>{esc(t)}</h2><div class='grid'>" + "".join(cs) + "</div>"
     return body
+
+
+def results_panel(run, ev, rs=None, state=None):
+    """Every saved result of the run, with its query id: what each number on the cards and pages was read from. Each result
+    is a card with id res-<result_id> (lake results res-L-<source>-<kind>), the target of the ⓠ links."""
+    import evidence as E
+    head = ("<h1>Results · every saved query result</h1><p class='lead'>Each number on the gate cards and in this report is "
+            "read from one of these results, saved in Snowflake with the query that produced it. A number marked "
+            "<span class='qid'>ⓠ</span> links to its result here.</p>")
+    try:
+        runloc = location(rs, None, "run") if rs else "RUN"
+    except SystemExit:
+        runloc = "RUN"
+    run_id = (state or {}).get("run_id", "")
+    summary = "".join(card(t, md_to_html(b)[0], wide=True) for t, b in split_h3(E.results_md(ev)))
+    R = ev.get("_RESULTS") or {}
+    for rid in sorted(R, key=len, reverse=True):   # result ids in the summary link to their cards
+        summary = summary.replace(f"<code>{esc(rid)}</code>", f"<a href='#{res_anchor(rid)}'><code>{esc(rid)}</code></a>")
+    total = {r["result_id"]: r.get("result_rows") for r in ev.get("ANALYSIS_RESULTS") or []}
+    cards = [summary]
+    for f, title in (("evidence_queries_md", "Evidence queries"), ("conclusions_md", "Conclusions")):
+        fn = getattr(E, f, None)
+        md = fn(ev) if fn else ""
+        if md:
+            cards.append(card(title, md_to_html(re.sub(r"^### .*$", "", md, flags=re.M))[0], wide=True))
+
+    def one(anchor, title, r, n, sel):
+        rows = r["rows"][:20]
+        if not rows:
+            body = "<p class='note'>No rows.</p>"
+        else:
+            cols = list(rows[0])
+            body = md_to_html("| " + " | ".join(cols) + " |\n|" + "---|" * len(cols) + "\n" + "".join(
+                "| " + " | ".join(E._fmt(x.get(c)).replace("|", "\\|") for c in cols) + " |\n" for x in rows))[0]
+        f = r.get("sql_file") or ""
+        link = f"<a href='{esc(f)}'>{esc(f)}</a>" if f and (run / f).exists() else esc(f)
+        shown = f"{len(rows)} of {n} rows" if n and n > len(rows) else f"{n or len(rows)} rows"
+        return (f"<details class='card wide fold' id='{anchor}'><summary><h3>{esc(title)} ({shown})</h3></summary>{body}"
+                f"<div class='note'>{esc(r.get('purpose') or '')} · {link} · query {esc(r.get('query_id') or '')}</div>"
+                f"<div class='res-sel'><code>{esc(sel)}</code><button type='button' data-copy='{esc(sel)}'>Copy</button></div></details>")
+    for rid, r in sorted(R.items()):
+        cards.append(one(res_anchor(rid), rid, r, total.get(rid) or len(r["rows"]),
+                         f"select row_data from {runloc}.ANALYSIS_RESULTS where run_id = '{run_id}' and result_id = '{rid}' order by seq;"))
+    for k, r in sorted((ev.get("_LAKE") or {}).items()):
+        src, _, kind = k.partition("/")
+        cards.append(one(res_anchor(f"L-{src}-{kind}"), f"L-{src}-{kind}", r, len(r["rows"]),
+                         f"select row_data from {runloc}.LAKE_RESULTS where run_id = '{run_id}' and source = '{src}' and kind = '{kind}' "
+                         f"and scope = '{r.get('scope') or 'full'}' order by seq;"))
+    return head + "<div class='grid'>" + "".join(c for c in cards if c) + "</div>"
 
 
 def split_h3(md):
@@ -1512,35 +1844,99 @@ def logo_uri():
     return m.group(1) if m else ""
 
 
+def stage_dot(run, state, mine):
+    """The tab dot of a stage: REJECTED if a gate was rejected, APPROVED when every gate in it is approved, else OPEN once started."""
+    decs, started = [], False
+    for s in mine:
+        gf, g = section_card(run, s)
+        started = started or bool(gf and (run / "gates" / gf).exists()) or any((run / d).exists() for d in STEPS[s][2])
+        if g and gf and (run / "gates" / gf).exists():
+            decs.append(gate_state(state, g)[0])
+    if not started:
+        return "", False
+    if "REJECTED" in decs:
+        return "REJECTED", True
+    if decs and all(d.startswith("APPROVED") for d in decs):
+        return "APPROVED", True
+    if not decs and all((state or {}).get("sections", {}).get(s) == "done" for s in mine):
+        return "done", True
+    return "OPEN", True
+
+
+PAGE_JS = r"""
+function draw(el){const n=el.querySelectorAll('pre.mermaid:not([data-processed])');if(n.length)return mermaid.run({nodes:n});}
+function show(id,top){document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('on',p.id===id));
+document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===id));if(top!==false)window.scrollTo(0,0);draw(document.getElementById(id));}
+function go(id){const el=document.getElementById(id);if(!el)return false;const p=el.classList.contains('panel')?el:el.closest('.panel');
+if(!p)return false;show(p.id,el===p);history.replaceState(null,'','#'+id);if(el!==p){let d=el.closest('details');while(d){d.open=true;d=d.parentElement.closest('details');}
+if(el.tagName==='DETAILS')el.open=true;setTimeout(()=>el.scrollIntoView({block:'start'}),30);}return true;}
+function filt(sel){const d=sel.closest('.filter').nextElementSibling,L=JSON.parse(d.dataset.lines),v=sel.value;let keep=null;
+if(v){const E=[];L.forEach(l=>{if(l[0]==='e')l[2].forEach(p=>E.push(p));});keep=new Set([v]);
+[[0,1],[1,0]].forEach(([f,t])=>{const q=[v],seen=new Set([v]);while(q.length){const n=q.pop();E.forEach(p=>{if(p[f]===n&&!seen.has(p[t])){seen.add(p[t]);keep.add(p[t]);q.push(p[t]);}});}});}
+const out=[];L.forEach(l=>{if(!keep||l[0]==='o'||(l[0]==='n'&&keep.has(l[2][0]))||(l[0]==='e'&&l[2].every(p=>keep.has(p[0])&&keep.has(p[1]))))out.push(l[1]);});
+let ch=true;while(ch){ch=false;for(let i=0;i<out.length;i++){if(/^\s*subgraph\b/.test(out[i])){let j=i+1;while(j<out.length&&/^\s*direction\b/.test(out[j]))j++;
+if(j<out.length&&/^\s*end\s*$/.test(out[j])){out.splice(i,j-i+1);ch=true;break;}}}}
+d.innerHTML='<pre class="mermaid"></pre>';d.firstChild.textContent=out.join('\n');mermaid.run({nodes:[d.firstChild]});}
+document.addEventListener('change',e=>{if(e.target.classList.contains('dfilter'))filt(e.target);});
+document.addEventListener('click',e=>{const c=e.target.closest('[data-copy]');if(c){e.preventDefault();navigator.clipboard&&navigator.clipboard.writeText(c.dataset.copy);c.textContent='Copied';return;}
+const j=e.target.closest('[data-jump]');if(j){e.preventDefault();document.getElementById(j.dataset.jump).scrollIntoView({behavior:'smooth'});return;}
+const d=e.target.closest('.diagram');if(d&&d.querySelector('svg')){const o=document.getElementById('zoom');o.querySelector('.zbody').innerHTML=d.innerHTML;o.classList.add('on');return;}
+if(e.target.closest('#zoom')){document.getElementById('zoom').classList.remove('on');return;}
+const t=e.target.closest('[data-tab],[data-go]');if(t){e.preventDefault();go(t.dataset.tab||t.dataset.go);return;}
+const a=e.target.closest('a[href^="#"]');if(a&&a.getAttribute('href').length>1&&go(a.getAttribute('href').slice(1)))e.preventDefault();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')document.getElementById('zoom').classList.remove('on');});
+document.addEventListener('toggle',e=>{if(e.target.open)draw(e.target);},true);
+window.addEventListener('beforeprint',()=>{document.querySelectorAll('details').forEach(d=>d.open=true);draw(document.body);});
+window.addEventListener('hashchange',()=>go(location.hash.slice(1)));
+if(!go(location.hash.slice(1)))show('overview');
+"""
+
+
 def build(runspec):
-    rs, fw_unused, run = load(runspec)
+    rs, fw, run = load(runspec)   # the framework is read once, here
+    fw = fw or {}
     load_glossary(rs, run)
-    fp = framework_path(rs)
-    fw = yaml.safe_load(fp.read_text()) if fp.exists() else {}
     sp = run / "run_state.json"
     state = json.loads(sp.read_text()) if sp.exists() else None
     secs = sections_for(rs)
     tabs = ["<button data-tab='overview' class='on'>Overview</button>"]
     import evidence as E
     ev = E.load(rs, run, state)
+    _EV.clear()
+    _EV.update(ev)
+    _FW.clear()
+    _FW.update(fw)   # every run file read from here on has its result references filled
     panels = [f"<section class='panel on' id='overview'>{overview(run, rs, fw, state, secs, ev)}</section>"]
+    meta_secs = [{"id": "overview", "title": "Overview"}]
     if not is_framework_mode(rs):
         tabs.append("<button data-tab='today'><span class='dot'></span>Today</button>")
         panels.append(f"<section class='panel' id='today'>{today_panel(run, ev)}</section>")
-    for s in secs:
-        g = SECTION_GATE.get(s)
-        dec = gate_state(state, g)[0] if g else ((state or {}).get("sections", {}).get(s, ""))
-        started = (run / "gates" / (STEPS[s][3] or "x")).exists() or any((run / d).exists() for d in STEPS[s][2])
-        tabs.append(f"<button data-tab='s{s}' class='{'' if started else 'todo'}'><span class='dot {esc(dec) if started else ''}'></span>{s} {esc(STEPS[s][0])}</button>")
-        panels.append(f"<section class='panel' id='s{s}'>{step_panel(s, run, rs, fw, state, ev)}</section>")
-        if s == "02" and not is_framework_mode(rs) and (ev.get("LAKE_SOURCES") or (rs.get("lake") or {}).get("database")):
-            tabs.append("<button data-tab='lake'><span class='dot'></span>Lake readiness</button>")
-            panels.append(f"<section class='panel' id='lake'>{lake_panel(run, rs, ev)}</section>")
+        meta_secs.append({"id": "today", "title": "Today"})
+    for key, name, stage_secs, gate in STAGES:
+        mine = [s for s in secs if s in stage_secs and s in STEPS]
+        if not mine:
+            continue
+        dec, started = stage_dot(run, state, mine)
+        jump = "<nav class='jump'>" + "".join(f"<a href='#s{s}' data-go='s{s}'>{s} {esc(STEPS[s][0])}</a>" for s in mine) + "</nav>"
+        body = (f"<h1>{esc(name)}</h1><p class='lead'>Sections {', '.join(mine)}; approved at the {esc(gate)} gate.</p>" + jump
+                + "".join(f"<div class='stepwrap'>{step_panel(s, run, rs, fw, state, ev)}</div>" for s in mine))
+        tabs.append(f"<button data-tab='st-{key}' class='{'' if started else 'todo'}'><span class='dot {esc(dec)}'></span>{esc(name)}</button>")
+        panels.append(f"<section class='panel' id='st-{key}'>{body}</section>")
+        meta_secs.append({"id": f"st-{key}", "title": name})
+    if not is_framework_mode(rs) and (ev.get("LAKE_SOURCES") or (rs.get("lake") or {}).get("database")):
+        tabs.append("<button data-tab='lake'><span class='dot'></span>Lake readiness</button>")
+        panels.append(f"<section class='panel' id='lake'>{lake_panel(run, rs, ev)}</section>")
+        meta_secs.append({"id": "lake", "title": "Lake readiness"})
+    if ev.get("ANALYSIS_RESULTS") or ev.get("_LAKE"):
+        tabs.append("<button data-tab='results'><span class='dot'></span>Results</button>")
+        panels.append(f"<section class='panel' id='results'>{results_panel(run, ev, rs, state)}</section>")
+        meta_secs.append({"id": "results", "title": "Results"})
     chips = [f"run <b>{esc((state or {}).get('run_id', '-'))}</b>", f"role <b>{esc(rs['target']['factory_role'])}</b>"]
+    keep = []
     if rs.get("test_harness"):
-        chips.append("<b>TEST HARNESS RUN</b>")
+        keep.append("<b>TEST HARNESS RUN</b>")
     if rs.get("scope"):
-        chips.append("<b>SCOPED</b>")
+        keep.append("<b>SCOPED</b>")
     if not is_framework_mode(rs):   # the framework this product follows, and its own report
         try:
             from common import estate_file, pkg_path
@@ -1549,33 +1945,23 @@ def build(runspec):
                 chips.insert(0, f"<a href='{esc(os.path.relpath(fr, run))}'>Framework report →</a>")
         except (OSError, SystemExit, yaml.YAMLError):
             pass
+    chip_html = "".join(f"<span class=chip>{c}</span>" for c in chips) + "".join(f"<span class='chip keep'>{c}</span>" for c in keep)
     meta = json.dumps({"generated": dt.date.today().isoformat(), "intent": f"dp-factory run report for {rs['product']}",
-                       "dataSources": [{"type": "file", "path": str(run.relative_to(PKG))}],
-                       "sections": [{"id": "overview", "title": "Overview"}] + [{"id": f"s{s}", "title": STEPS[s][0]} for s in secs]})
+                       "dataSources": [{"type": "file", "path": str(run.relative_to(PKG))}], "sections": meta_secs})
     page = (f"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<meta name='snowflake-source' content='cortex-agent-authored'><title>{esc(rs['product'])}: dp-factory run report</title>"
-            f"<script type='application/json' id='snowflake-report-metadata'>{meta}</script><style>{CSS}</style></head><body>"
+            f"<script type='application/json' id='snowflake-report-metadata'>{meta}</script><style>{QID_CSS}{CSS}</style></head><body>"
             f"<header><div class='bar'><img class='logo' alt='Snowflake' src='{logo_uri()}'><div class='title'><b>Data Product Factory</b>"
-            f"<span>Run report · {esc(rs['product'])}</span></div><div class='chips'>{''.join(f'<span class=chip>{c}</span>' for c in chips)}</div></div>"
+            f"<span>Run report · {esc(rs['product'])}</span></div><div class='chips'>{chip_html}</div></div>"
             f"<nav class='tabs' id='tabs'>{''.join(tabs)}</nav></header><main>{''.join(panels)}</main>"
             "<div id='zoom' title='Click or press Esc to close'><div class='zbody'></div></div>"
             f"<footer>Generated {dt.datetime.now(dt.timezone.utc):%Y-%m-%d %H:%M} UTC by render_report.py from {esc(str(run.relative_to(PKG)))} · decisions are recorded in Snowflake after the user answers at each gate</footer>"
             f"<script>{MERMAID_JS}</script><script>"
             "mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'base',flowchart:{htmlLabels:true,curve:'basis'},er:{useMaxWidth:true},"
             "themeVariables:{fontFamily:'Lato,Helvetica,Arial,sans-serif',primaryColor:'#E8F7FC',primaryBorderColor:'#29B5E8',primaryTextColor:'#0D2B3E',lineColor:'#8A99A8',clusterBkg:'#F6F9FB',clusterBorder:'#C9D3DC',attributeBackgroundColorOdd:'#ffffff',attributeBackgroundColorEven:'#F6F9FB'}});"
-            "function draw(el){const n=el.querySelectorAll('pre.mermaid:not([data-processed])');if(n.length)mermaid.run({nodes:n});}"
-            "function show(id){document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('on',p.id===id));"
-            "document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===id));history.replaceState(null,'','#'+id);window.scrollTo(0,0);draw(document.getElementById(id));}"
-            "document.addEventListener('click',e=>{const j=e.target.closest('[data-jump]');if(j){e.preventDefault();document.getElementById(j.dataset.jump).scrollIntoView({behavior:'smooth'});return;}"
-            "const d=e.target.closest('.diagram');if(d&&d.querySelector('svg')){const o=document.getElementById('zoom');o.querySelector('.zbody').innerHTML=d.innerHTML;o.classList.add('on');return;}"
-            "if(e.target.closest('#zoom')){document.getElementById('zoom').classList.remove('on');return;}"
-            "const t=e.target.closest('[data-tab],[data-go]');if(t){e.preventDefault();show(t.dataset.tab||t.dataset.go);}});"
-            "document.addEventListener('keydown',e=>{if(e.key==='Escape')document.getElementById('zoom').classList.remove('on');});"
-            "document.addEventListener('toggle',e=>{if(e.target.open)draw(e.target);},true);"
-            "const h=location.hash.slice(1);show(h&&document.getElementById(h)?h:'overview');"
-            "</script></body></html>")
+            + PAGE_JS + "</script></body></html>")
     out = run / "report.html"
-    out.write_text(page)
+    out.write_text(qid_marks(page, ""))
     return out
 
 

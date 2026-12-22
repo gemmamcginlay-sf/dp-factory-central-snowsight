@@ -8,7 +8,7 @@
 <script type="application/json" id="snowflake-report-metadata">
 {
  "generated": "2026-12-02",
- "intent": "User guide for the dp-factory-central Cortex Code skill (setup, sections 00-06, seven gates, one factory role, one dbt project per estate, BDP as the consumer contract, DQ rules from the analysis)",
+ "intent": "User guide for the dp-factory-central Cortex Code skill (setup, sections 00-06, four gates: conventions, design, proof, release, one factory role, one dbt project per estate, BDP as the consumer contract, DQ rules from the analysis)",
  "dataSources": [
   {
    "type": "file",
@@ -185,6 +185,31 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:0 0 30px}
   .find input{background:var(--bg);color:var(--ink)}
 }
 .card[id],section.panel{scroll-margin-top:120px}
+.bsplit{display:grid;grid-template-columns:1fr 70px 1fr;gap:0;align-items:stretch;margin:14px 0 6px;max-width:960px}
+.bside{border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.bside.c{background:#F2F6FF}.bside.d{background:#F6F3FF}
+.bside h4{margin:0 0 2px;font-size:15px;color:var(--deep)}.bside .who{font-size:12.5px;color:var(--muted);margin:0 0 8px}
+.lyr{border-radius:8px;padding:7px 11px;color:#fff;font-weight:700;font-size:13.5px;margin:6px 0}
+.lyr small{display:block;font-weight:400;font-size:12px;opacity:.92}
+.lyr.f{background:#5B8DEF}.lyr.cb{background:#11567F}.lyr.db{background:#7B61FF}.lyr.uc{background:#A98BFF}.lyr.sv{background:#1F8A5B}.lyr.fa{background:#8A99A8}
+.bline{display:flex;align-items:center;justify-content:center;position:relative}
+.bline:before{content:"";position:absolute;left:6px;right:6px;top:50%;border-top:3px dashed #29B5E8}
+.bline span{position:relative;background:#fff;border:1px solid #29B5E8;border-radius:10px;padding:1px 7px;font-size:12px;font-weight:700;color:var(--deep)}
+.gsteps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:12px 0}
+.gs{border:1px solid var(--line);border-radius:10px;padding:12px 14px;border-top:4px solid #29B5E8;background:#fff}
+.gs b{display:block;color:var(--deep);font-size:14.5px}.gs .q{font-style:italic;color:var(--ink);font-size:13.5px;margin:2px 0 6px}
+.gs p{margin:0;font-size:13.5px;color:var(--muted)}.gs .n{font-size:12px;font-weight:800;color:#29B5E8}
+.gstat{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0;max-width:960px}
+.gstat div{border-radius:10px;padding:10px 14px;font-size:14px}.gstat b{display:block;font-size:13px;letter-spacing:.03em}
+.gstat .ok{background:#E6F6EE;color:#1F8A5B}.gstat .rw{background:#FFF5E6;color:#B86A00}.gstat .bl{background:#FDECEB;color:#C2362F}
+.gstat span{color:var(--ink)}
+.gflow{display:flex;flex-wrap:wrap;align-items:stretch;gap:8px;margin:12px 0;max-width:980px}
+.gflow .g{flex:1;min-width:150px;border-radius:10px;padding:10px 12px;font-size:13.5px;font-weight:700;border:1px solid var(--line)}
+.gflow .g small{display:block;font-weight:400;color:var(--muted)}
+.gflow .old{background:#FFF5E6;border-color:#F6D9A8}.gflow .new{background:#E8F7FC;border-color:#BFE7F6}.gflow .res{background:#11567F;color:#fff;border:0}
+.gflow .res small{color:#D6EEF8}.gflow .ar{align-self:center;color:var(--muted);font-size:20px;flex:0}
+@media(max-width:760px){.bsplit,.gstat{grid-template-columns:1fr}.bline{height:36px}}
+.sdo{margin:0;padding-left:20px}.sdo li{margin:0 0 6px}
 </style>
 </head>
 <body>
@@ -198,6 +223,7 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:0 0 30px}
     <button data-tab="overview">Overview</button>
     <button data-tab="setup">Set up</button>
     <button data-tab="run">Run it</button>
+    <button data-tab="gap">Gap analysis</button>
     <button data-tab="steps">Steps</button>
     <button data-tab="model">Data model</button>
     <button data-tab="skills">Skills</button>
@@ -211,15 +237,16 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:0 0 30px}
 <section class="panel" id="overview">
   <div class="card">
     <h1>Rebuild a Teradata estate on Snowflake as governed data products</h1>
-    <p class="lead">dp-factory-central is a Cortex Code skill for Teradata estates already moved to Snowflake through <b>AIM-V</b>, the layer that runs Teradata SQL, views and batch jobs on Snowflake unchanged. It takes one subject area at a time, reads what the estate does, and rebuilds it as governed data products in <b>one dbt project per estate</b>: foundational models (FDP) per source, business data products (BDP) shared across domains or owned by one domain, and use-case BDPs for single reports. Each team owns its folders in the project. Its gap analysis checks whether the hydrated lake can feed each product. It then checks that the new results match the legacy ones and applies your governance policies.</p>
-    <p>You never write a settings file. The skill finds what it can in Snowflake and asks you short, pre-filled questions for the rest. At the end of each section it stops at a <b>gate</b>: a one-page card you approve or reject. The legacy estate is only read, never changed.</p>
+    <p class="lead">dp-factory-central is a Cortex Code skill for Teradata estates already moved to Snowflake through <b>AIM-V</b>, the layer that runs Teradata SQL, views and batch jobs on Snowflake unchanged. It takes one subject area at a time, reads what the estate does, and rebuilds it as governed data products in <b>one dbt project per estate</b>: foundational models (FDP) per source, <b>central BDPs</b> the central team builds once for every domain, <b>domain BDPs</b> each domain builds on top of them, and use-case BDPs for single reports. Each team owns its folders in the project. Its <b>hydration gap analysis</b> measures, on the data, whether the hydrated lake can feed each product and what the hydration team must change first. It then checks that the new results match the legacy ones and applies your governance policies.</p>
+    <p>You never write a settings file. The skill finds what it can in Snowflake and asks you short, pre-filled questions for the rest. The estate's conventions are agreed once, at their own gate. Then each product goes through three stages (understand and design, build and prove, release), and each stage ends at a <b>gate</b>: a one-page card you approve or reject. The legacy estate is only read, never changed.</p>
     <div class="flow" id="flow"></div>
-    <p class="muted">Click a step to open it.</p>
+    <p class="muted">Click a stage to open its first step.</p>
   </div>
   <div class="grid">
     <div class="box click" data-go="setup"><h4>Set up</h4><p>What you need in Snowflake, and the one-off estate setup.</p></div>
     <div class="box click" data-go="run"><h4>Run it</h4><p>Starting a product, approving each gate, and trying one view first.</p></div>
-    <div class="box click" data-go="model"><h4>Data model</h4><p>The layers, where each legacy rule goes, and how data quality rules are made.</p></div>
+    <div class="box click" data-go="gap"><h4>Hydration gap analysis</h4><p>Can the lake feed each product? Seven steps on the data, a gap register, and when each source moves to the lake.</p></div>
+    <div class="box click" data-go="model"><h4>Central and domain BDPs</h4><p>The layers in the one project, what goes in a central BDP and what in a domain BDP, and where each legacy rule goes.</p></div>
     <div class="box click" data-go="skills"><h4>Skills it hands off to</h4><p>The Snowflake skills and sub-agents dp-factory-central uses, and at which step.</p></div>
   </div>
 </section>
@@ -231,7 +258,7 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:0 0 30px}
     <p>The person running the skill needs no admin rights: it creates no role, warehouse, database or schema and grants nothing. An administrator puts these in place once, and setup checks each one live and says what is missing.</p>
     <div class="grid">
       <div class="box"><h4>One factory role</h4><p>The role that reads the estate, builds, and records the gate decisions, granted to each person who runs the skill, with a warehouse.</p></div>
-      <div class="box"><h4>The schemas it builds in</h4><p>Nine locations, each with a fixed job: for the factory, the run records and approvals (<code>run</code>) and, in apply mode only, <code>governance</code>; for the project, the one dbt project object (<code>dbt</code>), the FDP models (<code>fdp</code>) and the test audit tables (<code>audit</code>); for each domain, <code>bdp</code>, <code>uc</code>, <code>facade</code> and <code>semantic</code>, so each domain can be granted its own schemas. The shared BDPs go in the <code>bdp</code> location of domain <code>SHARED</code>. Names follow your convention, with <code>{DOMAIN}</code> allowed in the four domain locations only.</p></div>
+      <div class="box"><h4>The schemas it builds in</h4><p>Nine locations, each with a fixed job: for the factory, the run records and approvals (<code>run</code>) and, in apply mode only, <code>governance</code>; for the project, the one dbt project object (<code>dbt</code>), the FDP models (<code>fdp</code>) and the test audit tables (<code>audit</code>); for each domain, <code>bdp</code>, <code>uc</code>, <code>facade</code> and <code>semantic</code>, so each domain can be granted its own schemas. The central BDPs go in the <code>bdp</code> location of domain <code>SHARED</code>. Names follow your convention, with <code>{DOMAIN}</code> allowed in the four domain locations only.</p></div>
       <div class="box"><h4>Read access</h4><p>The AIM-V estate, and Snowflake's own records of it (query and access history, object dependencies). Most of the evidence comes from these.</p></div>
       <div class="box"><h4>An external volume, for Iceberg</h4><p>If the tables are to be Snowflake-managed Iceberg, the organisation's external volume (allowing writes, with its storage trust policy in place) and <code>USAGE</code> on it for the role. Setup verifies Snowflake can write to it. Not needed for standard tables.</p></div>
       <div class="box"><h4>Governance, only if you want it</h4><p>By default the skill analyses governance and proposes policies for review, creating nothing. Only if you choose to apply them does it need a governance schema and <code>APPLY</code> grants.</p></div>
@@ -242,10 +269,10 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:0 0 30px}
     <h2>Install and prepare</h2>
     <ol class="howto">
       <li><b class="t">Add the skill</b>In Snowsight, upload the <code>dp-factory-central</code> and <code>dbt-snowflake-authoring</code> folders to a workspace (with Upload Skill Folder, or as ordinary folders with <code>AGENTS.md</code>). In Cortex Code Desktop, run the package's install script. Nothing else is installed: no packages, CLI or network access.</li>
-      <li><b class="t">Set up the estate</b>Run setup. It asks for the names the administrator provided (the role, the warehouses, each schema), whether to apply, analyse or leave out governance, whether the tables are standard or Snowflake-managed Iceberg (and on which external volume), and discovers the estate (where AIM-V keeps the generated SQL, the batch logs and the business-date clock; the consumer and landing schemas; the consumer roles). It writes <code>framework/estate.yaml</code> and checks it live. If anything is missing it writes the request for the administrator and stops.<pre><button class="copy">copy</button><code>/dp-factory-central setup</code></pre></li>
-      <li><b class="t">Draft the framework</b>Once per estate the AI drafts the data product framework from what the estate shows, following your modelling principles (see Run it).<pre><button class="copy">copy</button><code>/dp-factory-central framework</code></pre></li>
+      <li><b class="t">Set up the estate</b>Run setup. You give the names; setup checks them. It asks for the connection and role to use, the AIM-V estate (its database, consumer and landing schemas, and the AIM-V records: the generated SQL store, statement log, job log and business-date clock), the hydrated lake if there is one, and each schema the administrator provided, all as fully qualified names. It checks each with one query (the object exists and the factory role can read it; for a schema, <code>show grants on schema</code>) and searches only for something you mark "not known". It also asks whether to apply, analyse or leave out governance (with the names of any central policies to reuse) and whether the tables are standard or Snowflake-managed Iceberg (and on which external volume). It saves access and query history once into <code>RUN.AH_EXTRACT</code> and <code>RUN.QH_EXTRACT</code> and finds the consumer roles there. It writes <code>framework/estate.yaml</code> and checks it live. If anything is missing it writes the request for the administrator and stops.<pre><button class="copy">copy</button><code>/dp-factory-central setup</code></pre></li>
+      <li><b class="t">Draft the framework</b>Once per estate the AI drafts the data product framework from what the estate shows, following your modelling principles (see Run it).<pre><button class="copy">copy</button><code>/dp-factory-central conventions</code></pre></li>
     </ol>
-    <p class="muted">Setup also copies a starter set of modelling principles to <code>framework/modelling_principles.yaml</code>. Edit it if your organisation has its own; the framework gate shows how each was applied.</p>
+    <p class="muted">Setup also copies a starter set of modelling principles to <code>framework/modelling_principles.yaml</code>. Edit it if your organisation has its own; the conventions gate shows how each was applied.</p>
   </div>
 </section>
 
@@ -258,30 +285,21 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:0 0 30px}
       <li><b class="t">It works out what the estate means</b>Read-only. From the generated SQL that runs and from report queries it finds the entities and how they join, which tables hold the same entity across source systems, business definitions implemented more than once, shared code lists, how history is kept, and the grain of each candidate fact.</li>
       <li><b class="t">It applies your principles</b>Each principle is followed, departed from with a reason (for a <b>should</b>), or in conflict. A conflict is never settled by the agent: it becomes a decision with options.</li>
       <li><b class="t">It uses the estate only</b>Evidence comes from the estate and every business date its clock has closed. An existing framework file and earlier product runs are not evidence: anything they propose is re-tested, and the card says what was kept or dropped.</li>
-      <li><b class="t">It drafts the framework</b>The layers and the one dbt project, naming, history and key conventions, default tests, the data products by domain with their owners, a <b>bus matrix</b> of business processes against shared dimensions, the <b>shared BDPs</b> the central team builds for every domain, and the BDP contract rules.</li>
-      <li><b class="t">You approve it</b>At gate 00. Questions the evidence cannot settle, such as who owns a shared entity, are listed for you.</li>
+      <li><b class="t">It drafts the framework</b>The layers and the one dbt project, naming, history and key conventions, default tests, the data products by domain with their owners, a <b>bus matrix</b> of business processes against shared dimensions, the <b>central BDPs</b> the central team builds for every domain, and the BDP contract rules.</li>
+      <li><b class="t">You approve it</b>At the conventions gate. Questions the evidence cannot settle, such as who owns a shared entity, are listed for you.</li>
     </ol>
   </div>
   <div class="card">
     <h2>Gap analysis: can the lake feed the product?</h2>
-    <p>Where the organisation is also hydrating a cloud data lake (named once at setup), the factory's gap analysis compares, on the data, the AIM-V early layer with the lake for what each product uses. It runs alongside section 02.</p>
-    <div class="tbl"><table>
-      <thead><tr><th style="width:28%">It checks</th><th>What it finds</th></tr></thead>
-      <tbody>
-        <tr><td>Columns</td><td>Which lake column is which Teradata column, matched by values, so renamed columns are still found; and which are missing</td></tr>
-        <tr><td>Rows</td><td>Source systems, record types or populations the lake does not have</td></tr>
-        <tr><td>History and timing</td><td>Dates, history depth, current state against SCD2, and feeds that arrive too late</td></tr>
-        <tr><td>Values</td><td>Values the load jobs changed, each explained as a rule with its coverage</td></tr>
-      </tbody>
-    </table></div>
-    <p>Each product gets a status (ready, ready once rules are added, or blocked until the hydration changes) and a gap register with the evidence. Its foundational layer reads the lake where it is ready and the AIM-V landing where it is not, and each source moves to the lake when its gaps are closed, proven by parity.</p>
+    <p>If the estate file names a hydrated lake, section 02 also runs the hydration gap analysis for the product and the design gate has a hydration part, signed by the hydration team. See the <a href="#gap" data-go="gap">Gap analysis</a> tab.</p>
   </div>
 
   <div class="card">
     <h2>Start a product run</h2>
     <ol class="howto">
       <li><b class="t">Name the product</b>The name is the only input. It names the run folder, <code>runs/&lt;name&gt;/</code>.<pre><button class="copy">copy</button><code>/dp-factory-central &lt;name&gt;</code></pre></li>
-      <li><b class="t">Pick the views</b>Section 01 lists the consumer views, ranked by how often reports read them, with views nobody reads at the bottom. Tick the ones to rebuild, optionally limit the business days, and confirm the domain and its target schemas, already filled in from the estate's naming patterns. The skill writes your answers to <code>runs/&lt;name&gt;/run.yaml</code>, the run record.</li>
+      <li><b class="t">Pick the views</b>The design stage starts by listing the consumer views, ranked by how often reports read them, with views nobody reads at the bottom. Tick the ones to rebuild, optionally limit the business days, and confirm the domain and its target schemas, already filled in from the estate's naming patterns. The skill writes your answers to <code>runs/&lt;name&gt;/run.yaml</code>, the run record. There is no scope gate: the design card shows the scope as you confirmed it, and approving the design approves it.</li>
+      <li><b class="t">Go stage by stage</b>The same command runs the next stage: understand and design, then build and prove, then release, each ending at its gate. To run one stage, name it (<code>design</code>, <code>proof</code> or <code>release</code>).<pre><button class="copy">copy</button><code>/dp-factory-central &lt;name&gt; proof</code></pre></li>
       <li><b class="t">Read the connection check</b>It shows the account, role and warehouse it works in. A missing object comes with the closest names Snowflake has, offered as choices.</li>
       <li><b class="t">Follow along</b>For each check it says what it is looking for, runs the SQL and shows the result. Ask questions at any point.</li>
       <li><b class="t">Stop and come back</b>Progress is saved after every decision. Run the same command later to carry on, or start fresh (the old run is archived).</li>
@@ -289,23 +307,121 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:0 0 30px}
   </div>
   <div class="card" id="gates">
     <h2>Approving a gate</h2>
-    <p>Each card is about 300 words: the headline, the business dates it covers, the decisions with their options, at most six evidence rows, and the risks. The framework, design, build and parity cards have <b>parts</b>, each with its approver: <b>project</b> (the central lead: FDP and shared BDPs), <b>domain</b> (the domain owner: the domain BDPs and semantic view) and <b>use case</b> (each use-case owner: their UC models). A gate passes when every part is approved. Full detail (every query and result) is in a details file linked from the card. Each decision appears once, under its id (DD for design, DQ for data quality, A for assumptions), and every item says who produced it: Snowflake, dbt, the agent or a sub-agent.</p>
+    <p>Each card is about 300 words: the headline, the business dates it covers, the decisions with their options, at most six evidence rows, and the risks. There are four gates: <b>conventions</b> (once per estate), then per product <b>design</b> (with the scope), <b>proof</b> (build and parity together) and <b>release</b> (serve and govern; the evidence page follows it). The conventions, design and proof cards have <b>parts</b>, each with its approver: <b>project</b> (the central lead: FDP and central BDPs), <b>domain</b> (the domain owner: the domain BDPs and semantic view) and <b>use case</b> (each use-case owner: their UC models). A gate passes when every part is approved. Full detail (every query and result) is in a details file linked from the card. Each decision appears once, under its id (DD for design, DQ for data quality, A for assumptions), and every item says who produced it: Snowflake, dbt, the agent or a sub-agent.</p>
     <div class="grid">
-      <div class="box"><h4>Approve</h4><p>The section's outputs are accepted and the next section starts.</p></div>
+      <div class="box"><h4>Approve</h4><p>The stage's outputs are accepted and the next stage starts.</p></div>
       <div class="box"><h4>Approve with edits</h4><p>Say what to change. The agent applies it, updates the card and continues.</p></div>
       <div class="box"><h4>Reject</h4><p>Give a reason. The agent redoes the part the reason points to. After three rejections of the same gate it stops and asks how to proceed.</p></div>
       <div class="box"><h4>Who approves</h4><p>You. The decision is recorded only after you answer, with the factory role and your user name, in <code>RUN.APPROVALS</code>. The agent never answers for you.</p></div>
     </div>
     <div class="note warn"><b>Some changes always come back to you.</b> The agent may fix its own models, but it never changes a test, a threshold, a tolerance or a policy itself. It proposes those at the gate.</div>
-    <p>After every gate the skill rebuilds a visual <b>run report</b> (<code>runs/&lt;name&gt;/report.html</code>): each section's status and decision, the lineage, the DQ rules, the model graph and tests, and the parity differences by cause.</p>
+    <p><b>Conclusions.</b> Every decision, assumption, DQ rule, lake gap and parity difference on a card has an id (DD-07, A1b, DQ-04, HG-02, L-01) and a row in <code>RUN.CONCLUSIONS</code>: the statement, its status, the saved results it rests on, the SQL rule that decides the status where one exists, and the agent's reasoning where it was a judgement. Clicking an id on a card opens that row and its results. A gate cannot be approved while an id on it has no conclusion resting on saved results.</p>
+    <p><b>Approvals are checked later.</b> Each approval stores a hash of the evidence and of the card, with the query ids behind them. <code>run_state.py verify</code> lists every approved gate whose evidence or card has changed since. If the change alters what was approved, the gate is reopened and taken again, and the approvals recorded after it are superseded.</p>
+    <p>After every gate the skill rebuilds the <b>run report</b> (<code>runs/&lt;name&gt;/report.html</code>). Its tabs: <b>Overview</b> (can the legacy views be switched off, and what is needed from you), <b>Today</b> (the estate as it runs), one tab per section from 01 Scope to 06 Handover, <b>Lake readiness</b> (when the estate names a lake) and <b>Results</b> (every saved result, the evidence queries and the conclusions). Every number has a <sup style="color:#29B5E8">ⓠ</sup> link to its entry on the Results tab. Large lineage diagrams have a filter by view, layer or feed.</p>
+    <p><b>To trace a number:</b> 1. click its <sup style="color:#29B5E8">ⓠ</sup>; 2. the Results entry shows the query file, the query id and the rows; 3. copy the query and run it yourself.</p>
+  </div>
+  <div class="card" id="outputs">
+    <h2>Reading the outputs</h2>
+    <p>An example gate card (the design gate), top to bottom. References are shown as written; on a real card each becomes a number with its <sup style="color:#29B5E8">ⓠ</sup>.</p>
+    <pre><code>Understand and design: design gate    run &lt;run id&gt; · business dates &lt;first&gt;–&lt;latest&gt; · scope &lt;views&gt;
+Scope         as confirmed: views and readers, business dates, batch cost baseline
+You are approving: the data model for LIQUIDITY and its DQ rules. Next, the build writes them as dbt models.
+
+Parts         project (central lead) · domain (domain owner) · use case lq05 (use-case owner) · hydration
+Decisions     DD-04  one shared balance BDP for both source systems   a) shared BDP  b) one per domain   recommended a
+Key evidence  duplicate balance keys   {{R:assumptions_balance.OBSERVED|A=A1}}   supports DD-04 (A1, refuted)
+Proof block   per value-changing decision: rows and GBP that change, before / after, reports affected
+Decision log  gate, decision, approver, note, time; superseded approvals marked</code></pre>
+    <div class="grid">
+      <div class="box"><h4>Headline</h4><p>What you are approving in two sentences, and what the next stage does with it.</p></div>
+      <div class="box"><h4>Parts with approvers</h4><p>Project (FDP and shared BDPs in <code>models/bdp/shared</code>), domain (domain BDP, semantic view, parity approach), each use case, and hydration when there is a lake. Each part gets its own approval question.</p></div>
+      <div class="box"><h4>Decisions</h4><p>One row per decision under its conclusion id: what the estate does today, what is proposed, the options with their consequences, the recommendation. The id links to its row in <code>RUN.CONCLUSIONS</code>.</p></div>
+      <div class="box"><h4>Key evidence</h4><p>At most six rows, each a result reference and the decision it supports.</p></div>
+      <div class="box"><h4>Proof block</h4><p>Drawn from the evidence tables, not written by the agent: for the design gate, what each value-changing decision changes; for the proof gate, the balance funnel and legacy against new per view and date.</p></div>
+      <div class="box"><h4>Decision log</h4><p>Every approval of the run from <code>RUN.APPROVALS</code>, with superseded ones marked and the <code>run_state.py verify</code> result.</p></div>
+    </div>
   </div>
   <div class="card" id="slice">
     <h2>Try one view first</h2>
     <p>Before a whole subject area, run every section on one legacy view under its own name, so it builds in its own run folder and domain schemas, in the estate's one dbt project.</p>
     <ol class="howto">
       <li><b class="t">Pick the view</b>One that reports actually read, with a few sources behind it and at least one business rule or known legacy quirk, so you see both a clean match and an explained difference.</li>
-      <li><b class="t">Start it under its own name</b><pre><button class="copy">copy</button><code>/dp-factory-central deposits_slice</code></pre>At section 01 tick the one view and set the business-day limit to 2. Every card is marked <b>SCOPED</b>.</li>
+      <li><b class="t">Start it under its own name</b><pre><button class="copy">copy</button><code>/dp-factory-central deposits_slice</code></pre>When it asks for the views, tick the one view and set the business-day limit to 2. Every card is marked <b>SCOPED</b>.</li>
     </ol>
+  </div>
+</section>
+
+<!-- GAP ANALYSIS -->
+<section class="panel" id="gap">
+  <div class="card">
+    <h2>Hydration gap analysis: can the lake feed this product?</h2>
+    <p class="lead">Two load paths feed copies of the same sources: the legacy load jobs into the AIM-V early layer, and the cloud hydration into the Iceberg lake. Each filters, cleans and maps in its own way, and the hydration was scoped separately from what the marts use. For each product the skill measures, on the data, what the lake is missing, and decides source by source whether FDP reads the lake or the AIM-V landing.</p>
+    <div class="gflow">
+      <div class="g old">AIM-V early layer<small>loaded by the legacy jobs, every business day</small></div>
+      <div class="ar">+</div>
+      <div class="g new">Iceberg lake<small>loaded by the cloud hydration; readable in the same account</small></div>
+      <div class="ar">→</div>
+      <div class="g">Compared on the data<small>only what the product uses, on the same business dates</small></div>
+      <div class="ar">→</div>
+      <div class="g res">Gap register<small>a status per source and per product, change requests, the FDP decision</small></div>
+    </div>
+    <div class="grid">
+      <div class="box"><h4>When it runs</h4><p>Section 02, part D, for every product, when the estate file names a lake (<code>lake.database</code>, asked at setup). Without one it is skipped and the card says so in one line.</p></div>
+      <div class="box"><h4>What it needs</h4><p>Read-only access to the lake for the factory role: a catalog-linked database or an external volume over the Iceberg tables. Both sides must hold the same business dates.</p></div>
+      <div class="box"><h4>What it never does</h4><p>It changes nothing in the lake: no objects, tags or monitors. It shows counts, similarities and verdicts only, never row values of classified columns.</p></div>
+      <div class="box"><h4>Who signs</h4><p>The hydration part of the design gate: the hydration team agrees the register and its change requests. The product owner sees the status for their product.</p></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Seven steps</h2>
+    <div class="gsteps">
+      <div class="gs"><span class="n">D1</span><b>Focus on what is used</b><p class="q">What does the product actually need?</p><p>The landing tables and columns the scoped views use, from lineage, the batch SQL and query history, with who needs each (<code>demand.yaml</code>). A table with no lake candidate is a missing-rows gap; one written by a SAS job with no counterpart is written-by-SAS.</p></div>
+      <div class="gs"><span class="n">D2</span><b>Find the matching lake data</b><p class="q">Which lake column is which landing column?</p><p>Matched on the values (MinHash similarity of normalised values, distinct counts), so renamed columns are found. Verdicts MATCH, CONFIRM, NONE, or BY KEY for flags and short codes (<code>column_map.yaml</code>).</p></div>
+      <div class="gs"><span class="n">D3</span><b>Check the rows line up</b><p class="q">Is every record there, at the right grain?</p><p>Keys only in the landing, only in the lake, or in both, per business date. Filtered populations show as missing rows; many-to-one as a grain mismatch.</p></div>
+      <div class="gs"><span class="n">D3b</span><b>Name the filter and its cost</b><p class="q">What do the missing rows have in common?</p><p>The values whose rows are (almost) all missing from the lake, so the filter can be named; with a measure, the amount the missing rows carry.</p></div>
+      <div class="gs"><span class="n">D4</span><b>Check history and timing</b><p class="q">Is there enough history, and does it arrive in time?</p><p>First and last date, rows per key, the latest closed date. Current state only where the product needs SCD2 is missing history; no rows on the latest date is a late arrival.</p></div>
+      <div class="gs"><span class="n">D5</span><b>Compare the values</b><p class="q">Do the values agree?</p><p>Every mapped column on the matched keys: EQUAL, EQUAL NORMALISED, RATIO, MAPPED, COLLAPSED or DIFFERENT.</p></div>
+      <div class="gs"><span class="n">D5b</span><b>Find the load's logic</b><p class="q">Why do they differ?</p><p>From the data alone: the lake column that determines each differing column (a lookup or code mapping), a formula over two lake columns, or the condition under which it agrees.</p></div>
+      <div class="gs"><span class="n">D6</span><b>Test each explanation</b><p class="q">What did the load jobs do to the data?</p><p>Each explanation (<code>hypotheses.yaml</code>), from the Ab Initio transforms, a reference table or the D5b results, is tested as SQL on the matched rows: confirmed, partial or refuted. Confirmed ones become rules with their coverage; anything unexplained blocks (<code>gaps.yaml</code>).</p></div>
+      <div class="gs"><span class="n">D7</span><b>Decide product by product</b><p class="q">Can this product read the lake?</p><p>A status per source; the product takes the worst. The register and the change requests go to the design gate (<code>register.md</code>, <code>change_requests.md</code>).</p></div>
+    </div>
+    <div class="note tip"><b>Sample first.</b> Every comparison runs first on three business dates (the latest, the month-end before it, one six months back) and a 5% slice of the keys chosen by hash, the same on both sides; small tables use every key. A sample can find a gap; only the full history can clear a source for the lake. The Lake readiness tab shows, for your run, how much of the data the sample read and how many column verdicts agreed with the full history, read from <code>RUN.LAKE_RESULTS</code>.</div>
+    <div class="gstat">
+      <div class="ok"><b>READY</b><span>every gap has no effect: FDP can read the lake</span></div>
+      <div class="rw"><b>READY WITH RULES</b><span>FDP applies the known differences as rules (project part of the design)</span></div>
+      <div class="bl"><b>BLOCKED</b><span>a change request to the hydration team; FDP keeps reading the AIM-V landing</span></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Gap types</h2>
+    <div class="tbl"><table>
+      <thead><tr><th style="width:24%">Type</th><th style="width:12%">Found in</th><th>Usual fix</th></tr></thead>
+      <tbody>
+        <tr><td>Renamed column</td><td>D2</td><td>None: recorded in the column map</td></tr>
+        <tr><td>Missing column</td><td>D2, D5, D5b</td><td>Extend the hydration job, or source the column elsewhere</td></tr>
+        <tr><td>Missing rows</td><td>D1, D3, D3b</td><td>Hydrate the feed, or change its filter</td></tr>
+        <tr><td>Missing history</td><td>D4</td><td>Backfill, and keep history in the lake</td></tr>
+        <tr><td>Grain mismatch</td><td>D3, D4</td><td>Change the hydration, or derive the grain in FDP</td></tr>
+        <tr><td>Transformed values</td><td>D5, D5b, D6</td><td>A rule in FDP, or ask for the raw value where parity needs it</td></tr>
+        <tr><td>Written by SAS</td><td>D1</td><td>Rebuild the logic as a data product, or have SAS write to Snowflake natively</td></tr>
+        <tr><td>Late arrival</td><td>D4</td><td>Change the schedule or service level</td></tr>
+        <tr><td>Unexplained difference</td><td>D6</td><td>Investigate with the feed owner (blocking)</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+
+  <div class="card">
+    <h2>How it changes what FDP reads</h2>
+    <p>Every product reads its sources only through FDP models, and the central and domain BDPs read FDP. So the gap analysis only ever changes FDP: the central BDPs, domain BDPs and use cases above it are unchanged when a source moves.</p>
+    <ol class="howto">
+      <li><b class="t">Build either way</b>FDP reads the lake for READY and READY WITH RULES sources and the AIM-V landing for BLOCKED ones, so the product is built before every gap is closed.</li>
+      <li><b class="t">No rule built twice</b>A legacy rule the hydration job already applies is not rebuilt in FDP.</li>
+      <li><b class="t">Move a source</b>When its gaps close, its FDP models are switched to the lake in a project release, and parity is re-run for every product that reads them. The AIM-V landing stays loaded as a fallback for an agreed window.</li>
+      <li><b class="t">Retire the legacy feed</b>When no landing table of the source is read for a full reporting cycle, its legacy load job can be retired.</li>
+    </ol>
+    <p class="muted">Files: <code>runs/&lt;name&gt;/analysis/hydration/</code> (<code>demand.yaml</code>, <code>column_map.yaml</code>, <code>hypotheses.yaml</code>, <code>gaps.yaml</code>, the <code>q_*.sql</code> queries, <code>register.md</code>, <code>change_requests.md</code>), written with <code>scripts/hydration_gaps.py</code> (match, compare, register, evidence, check). Every query result is saved in Snowflake, in <code>RUN.LAKE_RESULTS</code>, with its query id; readiness is computed from those rows into <code>RUN.LAKE_SOURCES</code> and <code>RUN.LAKE_GAPS</code>. Nothing is kept in local result files. The run report shows the register as lake readiness cards.</p>
   </div>
 </section>
 
@@ -329,26 +445,55 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:0 0 30px}
 <section class="panel" id="model">
   <div class="card" id="layers">
     <h2>How the data is modelled</h2>
-    <p>Every product follows the same model, set once in the framework (gate 00) and applied to each product at section 02. Three modelling methods each answer a different question, and the framework records the answers.</p>
+    <p>Every product follows the same model, set once in the framework (at the conventions gate) and applied to each product in its design stage. Three modelling methods each answer a different question, and the framework records the answers.</p>
     <div class="tbl"><table>
       <thead><tr><th style="width:22%">Method</th><th>Question it answers</th><th style="width:36%">Where it shows up</th></tr></thead>
       <tbody>
         <tr><td><b>dbt Labs layering</b></td><td>Which layer holds which logic, and how is each model planned?</td><td>Layer purposes; each model planned backwards from the legacy view it replaces</td></tr>
         <tr><td><b>Kimball dimensional</b></td><td>Which business processes and shared dimensions are there, and at what grain?</td><td>The bus matrix, fact grain, conformed dimensions, history convention</td></tr>
-        <tr><td><b>Data mesh</b></td><td>Where are the product boundaries, who owns each, and how do products use each other?</td><td>Products and owners; shared BDPs owned by the central team, domain BDPs owned by each domain, by folder in one project</td></tr>
+        <tr><td><b>Data mesh</b></td><td>Where are the product boundaries, who owns each, and how do products use each other?</td><td>Products and owners; central BDPs owned by the central team, domain BDPs owned by each domain, by folder in one project</td></tr>
       </tbody>
     </table></div>
+    <h3>Central BDPs and domain BDPs</h3>
+    <div class="bsplit">
+      <div class="bside c"><h4>Central team</h4><p class="who">folders <code>models/fdp/</code> and <code>models/bdp/shared/</code> · gate part project</p>
+        <div class="lyr f">FDP<small>one model per source</small></div>
+        <div class="lyr cb">Central BDPs<small>sources combined; conformed dimensions, shared facts, reference data</small></div></div>
+      <div class="bline"><span>ref()</span></div>
+      <div class="bside d"><h4>Each domain</h4><p class="who">folders <code>models/bdp/&lt;domain&gt;/</code>, <code>use_case/</code>, <code>facade/</code>, <code>semantic/</code> · gate parts domain and use case</p>
+        <div class="lyr db">Domain BDPs<small>the domain's rules, metrics and row-access column</small></div>
+        <div class="lyr uc">Use-case BDPs<small>one report's shape</small></div>
+        <div class="lyr sv">Semantic view</div>
+        <div class="lyr fa">Facades (testing only)</div></div>
+    </div>
+    <div class="tbl"><table>
+      <thead><tr><th>The model holds</th><th style="width:22%">Central BDP</th><th style="width:22%">Domain BDP</th></tr></thead>
+      <tbody>
+        <tr><td>Several sources made into one entity, keys across systems</td><td>yes</td><td></td></tr>
+        <tr><td>A conformed dimension or shared fact, reference data, a code list</td><td>yes</td><td></td></tr>
+        <tr><td>A rule true whoever asks, or regulated (steward signs)</td><td>yes</td><td></td></tr>
+        <tr><td>An entity or rule used by more than one domain</td><td>yes</td><td></td></tr>
+        <tr><td>A domain definition two of its reports must agree on</td><td></td><td>yes</td></tr>
+        <tr><td>An entity only this domain uses (until a second domain needs it)</td><td></td><td>yes</td></tr>
+        <tr><td>The audience column for row access</td><td>carries the attribute</td><td>chooses the column</td></tr>
+        <tr><td>Who changes it, who approves</td><td>central engineers; central lead and steward, reading domains notified</td><td>domain team; domain data owner</td></tr>
+        <tr><td>Where it builds</td><td>the <code>bdp</code> location of domain <code>SHARED</code></td><td>the domain's own <code>bdp</code> location</td></tr>
+      </tbody>
+    </table></div>
+    <p>Both are BDP models with enforced dbt contracts, and consumers read both. A domain BDP never reads another domain's BDP: logic two domains need moves to a central BDP. Logic moves up one way: use-case BDP → domain BDP → central BDP.</p>
+    <h3>Diagrams</h3>
+    <p>Every diagram names tables, never only schemas or layers, and is drawn from the evidence: today's flow from the estate's lineage (every feed, batch job, table, view and report), the design from the designed lineage, an end-to-end view of both between the same feeds and reports, and the model as an entity-relationship diagram with every attribute, its type and its keys, from the dbt contracts.</p>
     <h3>The layers</h3>
     <div class="tbl"><table>
       <thead><tr><th style="width:22%">Layer</th><th>Holds</th></tr></thead>
       <tbody>
         <tr><td><b>Landing</b></td><td>The legacy feeds, as delivered. Read-only: the skill never tags them or attaches monitors to them.</td></tr>
         <tr><td><b>FDP</b> (foundational)</td><td><i>Folder <code>models/fdp/&lt;source&gt;/</code>, central team.</i> One model per source, answering <i>what did the feed say?</i>: types, trims, a source's own codes, duplicate deliveries, latest delivery, rejects, SCD2 as it arrived. Single-source reference data stays here, typed. No joins across sources and no business logic. Shared by every domain.</td></tr>
-        <tr><td><b>BDP</b> (shared)</td><td><i>Folder <code>models/bdp/shared/</code>, central team.</i> Anything more than one domain uses: several sources made into one entity (e.g. three account systems into one account table), keys across systems, conformed dimensions, shared facts, reference data and code lists, rules true whoever asks. Reads FDP with <code>ref()</code>.</td></tr>
-        <tr><td><b>BDP</b> (domain)</td><td><i>Folder <code>models/bdp/&lt;domain&gt;/</code>, the domain owner.</i> The business view of one domain, answering <i>what does it mean to this domain?</i>: its facts and dimensions with CASE logic, flags, scope and derived measures, applied once (a star). Reads FDP and shared BDPs with <code>ref()</code>. An entity only this domain uses stays here until a second domain needs it.</td></tr>
+        <tr><td><b>BDP</b> (central)</td><td><i>Folder <code>models/bdp/shared/</code>, central team.</i> Anything more than one domain uses: several sources made into one entity (e.g. three account systems into one account table), keys across systems, conformed dimensions, shared facts, reference data and code lists, rules true whoever asks. Reads FDP with <code>ref()</code>.</td></tr>
+        <tr><td><b>BDP</b> (domain)</td><td><i>Folder <code>models/bdp/&lt;domain&gt;/</code>, the domain owner.</i> The business view of one domain, answering <i>what does it mean to this domain?</i>: its facts and dimensions with CASE logic, flags, scope and derived measures, applied once (a star). Reads FDP and central BDPs with <code>ref()</code>. An entity only this domain uses stays here until a second domain needs it.</td></tr>
         <tr><td><b>UC</b> (use case)</td><td><i>Folder <code>models/use_case/&lt;domain&gt;/&lt;use case&gt;/</code>, optional.</i> Data shaped for one report or use case: its filters, thresholds and aggregations, built from BDP and owned by that use case. When a second use case needs the same logic, it moves into the domain BDP.</td></tr>
         <tr><td><b>FACADE</b> (for testing)</td><td><i>Folder <code>models/facade/&lt;domain&gt;/</code>.</i> The legacy shape (names, keys, retention) rebuilt from BDP so the parity tests can compare like with like. By convention no BI is built on it; if a report reads it, the skill flags it. Reports are built on BDPs; existing reports keep running on AIM-V until their owners move them.</td></tr>
-        <tr><td><b>SEMANTIC</b></td><td><i>Folder <code>semantic/&lt;domain&gt;/</code>.</i> The semantic layer: semantic views over the domain and shared BDPs, with descriptions and verified questions taken from how reports query the data today, for BI, Cortex Analyst and the agent.</td></tr>
+        <tr><td><b>SEMANTIC</b></td><td><i>Folder <code>semantic/&lt;domain&gt;/</code>.</i> The semantic layer: semantic views over the domain and central BDPs, with descriptions and verified questions taken from how reports query the data today, for BI, Cortex Analyst and the agent.</td></tr>
       </tbody>
     </table></div>
     <p>Every BDP model has an enforced dbt contract (column names and types) and the row access policy: BDPs are what consumers read.</p>
@@ -357,7 +502,7 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:0 0 30px}
     <div class="tbl"><table>
       <thead><tr><th style="width:22%">Folders</th><th>Holds</th><th style="width:26%">Owned and changed by</th></tr></thead>
       <tbody>
-        <tr><td><code>models/fdp/</code>, <code>models/bdp/shared/</code></td><td>FDP per source and the shared BDPs</td><td>The central team (gate part <b>project</b>)</td></tr>
+        <tr><td><code>models/fdp/</code>, <code>models/bdp/shared/</code></td><td>FDP per source and the central BDPs</td><td>The central team (gate part <b>project</b>)</td></tr>
         <tr><td><code>models/bdp/&lt;domain&gt;/</code>, <code>semantic/&lt;domain&gt;/</code>, <code>models/facade/&lt;domain&gt;/</code></td><td>The domain BDPs, the semantic view, and facades for testing</td><td>The domain owner (gate part <b>domain</b>)</td></tr>
         <tr><td><code>models/use_case/&lt;domain&gt;/&lt;use case&gt;/</code></td><td>Use-case BDPs</td><td>Each use-case owner (gate part <b>use case</b>)</td></tr>
       </tbody>
@@ -373,13 +518,13 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:0 0 30px}
     </table></div>
     <p class="muted">Snowflake's own managed storage (no external volume) cannot be built through dbt Projects on Snowflake today, so Iceberg needs a named external volume.</p>
     <p><b>Changing a BDP others read.</b> A new column goes straight in. A breaking change (a column removed or renamed, a type, grain or meaning changed) is shown at the gate with its impact list: every model that refs it (the dbt graph), every query that reads it (query history) and its lineage. The model and every reader are changed together and released in one dbt release. dbt model versions are not used.</p>
-    <p><b>Who signs.</b> The framework, design, build and parity gates have parts: project (the central lead), domain (the domain owner) and use case (each use-case owner).</p>
+    <p><b>Who signs.</b> The conventions, design and proof gates have parts: project (the central lead), domain (the domain owner) and use case (each use-case owner).</p>
     <h3>Where each legacy rule goes</h3>
     <div class="tbl"><table>
       <thead><tr><th>Rule found in the legacy logic (first match wins)</th><th style="width:36%">Where it goes</th></tr></thead>
       <tbody>
         <tr><td>1. Fixes how one source delivers: trailing signs, duplicate deliveries, rejects, latest delivery, units</td><td>FDP</td></tr>
-        <tr><td>2. Combines sources, an enterprise key or code list, a rule true whoever asks (a balance's sign, an account's currency, regulatory flags), or anything used by more than one domain</td><td>Shared BDP; an existing shared BDP is read with <code>ref()</code>, not rebuilt</td></tr>
+        <tr><td>2. Combines sources, an enterprise key or code list, a rule true whoever asks (a balance's sign, an account's currency, regulatory flags), or anything used by more than one domain</td><td>Central BDP; an existing central BDP is read with <code>ref()</code>, not rebuilt</td></tr>
         <tr><td>3. A domain definition two reports agree on: scope, routing, flags, defaults, derived measures</td><td>Domain BDP, in the fact or dimension it describes</td></tr>
         <tr><td>4. Needed by only one report: its filters, thresholds or aggregations</td><td>UC (that use case)</td></tr>
         <tr><td>A rule that mixes these (e.g. "open on the date" plus "shown until month end")</td><td>Split, and each part placed on its own</td></tr>
@@ -387,17 +532,31 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:0 0 30px}
         <tr><td>Aggregations and ratios a consumer asks for</td><td>Semantic metric</td></tr>
         <tr><td>Columns and views nobody reads</td><td>Retire candidate, with the read count as evidence</td></tr>
         <tr><td>Audience copies of a view</td><td>Replaced by the row access policy on BDP</td></tr>
-        <tr><td>An expectation about the data (unique key, no gaps, valid codes)</td><td>A DQ rule, agreed at gate 02 as a dbt test with what it measures today; a DMF is added at gate 05 from the built table, only where a reason is stated</td></tr>
+        <tr><td>An expectation about the data (unique key, no gaps, valid codes)</td><td>A DQ rule, agreed at the design gate as a dbt test with what it measures today; a DMF is added at the release gate from the built table, only where a reason is stated</td></tr>
       </tbody>
     </table></div>
-    <p><b>Promotion.</b> When a second report needs a UC rule, it moves to the domain BDP; when a second domain needs a domain BDP rule, it moves to a shared BDP.</p>
+    <p><b>Promotion.</b> When a second report needs a UC rule, it moves to the domain BDP; when a second domain needs a domain BDP rule, it moves to a central BDP.</p>
+  </div>
+  <div class="card" id="ldm">
+    <h2>Using your target data model</h2>
+    <p>If your organisation has a target logical data model, give it at setup as a file (CSV, Excel or YAML, with the columns of <code>assets/target_ldm_template.csv</code>) or as a table. Setup checks it and loads it into <code>RUN.TARGET_LDM</code> with its name and version. Without one, the model is derived from the estate.</p>
+    <div class="tbl"><table>
+      <thead><tr><th style="width:24%">Stage</th><th>What the target model does</th></tr></thead>
+      <tbody>
+        <tr><td>Estate conventions</td><td>Its entities become the planned central BDP (<code>models/bdp/shared/</code>) and domain BDP entities; its relationships give the bus matrix; its attribute names give the naming conventions.</td></tr>
+        <tr><td>Understand and design</td><td>Every column reports read is matched to a target attribute on name, description similarity (Cortex embeddings), synonyms and type: MATCH, CONFIRM or NONE. Target attributes with no source, and read columns the target does not model, are decisions on the design card: source it, change the target model, or retire it.</td></tr>
+        <tr><td>Build and prove</td><td>Contracts start from the target's names, types, descriptions and key tests. The proof card shows how the built model conforms: missing, extra, or a type, name or description difference.</td></tr>
+        <tr><td>Release</td><td>Its classification and owners seed the tags and row access (Snowflake classification still confirms them); its descriptions and synonyms feed the semantic view.</td></tr>
+      </tbody>
+    </table></div>
+    <p>Every departure from the target is recorded with its reason; that list goes to the target model's owner. The model diagram is to show the target next to what was built, with each difference marked; until the report draws it, the data model page lists the differences.</p>
   </div>
   <div class="card" id="dq">
     <h2>Data quality rules</h2>
     <p>Section 02 turns what the analysis found into <code>runs/&lt;name&gt;/design/dq_rules.yaml</code>, one rule per expectation, each citing its evidence. You approve the rules at the design gate.</p>
     <div class="grid">
       <div class="box"><h4>Every rule is a dbt test</h4><p>It runs in every build and can stop a bad one. Section 03 writes the tests from the rules, each tagged with its DQ id.</p></div>
-      <div class="box"><h4>A monitor only by exception, chosen after the build</h4><p>Gate 02 agrees the tests, each with what it measures on the legacy estate today. At gate 05, on the built tables, a rule also gets a Snowflake data metric function only when it states why (consumers need to see the result, an alert, a circuit breaker, or a writer other than dbt), with the value it measures now.</p></div>
+      <div class="box"><h4>A monitor only by exception, chosen after the build</h4><p>The design gate agrees the tests, each with what it measures on the legacy estate today. At the release gate, on the built tables, a rule also gets a Snowflake data metric function only when it states why (consumers need to see the result, an alert, a circuit breaker, or a writer other than dbt), with the value it measures now.</p></div>
       <div class="box"><h4>Never on the legacy tables</h4><p>Monitors sit on the product, never on landing tables.</p></div>
     </div>
   </div>
@@ -409,16 +568,18 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:0 0 30px}
     <h2>Your files</h2>
     <p>Everything specific to your estate lives in a few files, each written by the skill from your answers. You can edit any of them by hand.</p>
     <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">
-      <div class="box"><h4>Estate file, one per estate</h4><p><code>framework/estate.yaml</code>, written by setup: the connection, the legacy schemas, the factory role and warehouses, the locations (each schema and what it holds), how the tables are stored, the governance mode and any central policies to reuse, the naming patterns for new products, and the estate profile (where AIM-V keeps its records).</p></div>
-      <div class="box"><h4>Framework, one per estate</h4><p><code>framework/data_product_framework.yaml</code>: the central block (the one dbt project and its folder), layers, naming, history, default tests, BDP contract rules, and the estate model (products, shared models, bus matrix). Approved at gate 00.</p></div>
+      <div class="box"><h4>Estate file, one per estate</h4><p><code>framework/estate.yaml</code>, written by setup: the connection, the legacy schemas, the factory role and warehouses, the locations (each schema and what it holds), how the tables are stored, the governance mode and any central policies to reuse, the naming patterns for new products, and the estate profile (where AIM-V keeps its records), and the target data model if you have one.</p></div>
+      <div class="box"><h4>Framework, one per estate</h4><p><code>framework/data_product_framework.yaml</code>: the central block (the one dbt project and its folder), layers, naming, history, default tests, BDP contract rules, and the estate model (products, shared models, bus matrix). Approved at the conventions gate.</p></div>
       <div class="box"><h4>Modelling principles</h4><p><code>framework/modelling_principles.yaml</code>: your modelling principles, each must or should.</p></div>
+      <div class="box"><h4>Results, in Snowflake</h4><p>Every query result the skill relies on is saved in the factory's <code>RUN</code> schema with the query that produced it: <code>ANALYSIS_RESULTS</code> (every analysis query and AI vs BI answer), <code>DBT_RESULTS</code> (every dbt node, each run), <code>LAKE_RESULTS</code> (the gap analysis, sample and full), <code>LEGACY_BASELINE</code> (each scoped legacy view, evaluated once per parity date), <code>CONCLUSIONS</code> (each decision, assumption, rule, gap and parity difference, with the results it rests on), and the proof tables (parity, reconciliation, role proof, lineage). No result is kept in a CSV or other local file.</p></div>
+      <div class="box"><h4>Numbers on the pages</h4><p>A number on a gate card or in the report is never typed: the page reads it from the saved result and marks it <sup style="color:#29B5E8">ⓠ</sup>. Clicking it opens its entry on the report's <b>Results</b> tab: the query file, the query id and the first rows. A gate cannot be approved while any number on it, in a table or in a sentence, is typed or points to a result that is not saved.</p></div>
       <div class="box"><h4>Run folder, one per product</h4><p><code>runs/&lt;name&gt;/</code>: the run record <code>run.yaml</code>, analysis, design and DQ rules, the gap analysis (<code>analysis/hydration/</code>, with a lake), gate cards and details, <code>report.html</code> and <code>EVIDENCE.md</code>.</p></div>
       <div class="box"><h4>dbt project, one per estate</h4><p><code>runs/central/dbt/</code> by default (the framework's central block names it): <code>models/fdp/&lt;source&gt;/</code>, <code>models/bdp/shared/</code>, <code>models/bdp/&lt;domain&gt;/</code>, <code>models/use_case/&lt;domain&gt;/&lt;use case&gt;/</code>, <code>models/facade/&lt;domain&gt;/</code> and <code>semantic/&lt;domain&gt;/</code>. Every product run extends it; it is never recreated.</p></div>
     </div>
   </div>
   <div class="card">
     <h2>A run record</h2>
-<pre><button class="copy">copy</button><code># written by the skill at section 01; everything else comes from the estate file
+<pre><button class="copy">copy</button><code># written by the skill when you confirm the views; everything else comes from the estate file
 estate: framework/estate.yaml
 product: DEPOSITS
 domain: RETAIL                           # names the domain's schemas and folders
@@ -433,8 +594,8 @@ locations:                               # from the estate's {DOMAIN} patterns
   facade: RETAIL_DP.FACADE
   semantic: RETAIL_DP.SEMANTIC
 governance:
-  audience_column: legal_entity          # chosen at gate 02
-  contacts: {steward: data.steward@example.com, support: dp.support@example.com}   # chosen at gate 05</code></pre>
+  audience_column: legal_entity          # chosen at the design gate
+  contacts: {steward: data.steward@example.com, support: dp.support@example.com}   # chosen at the release gate</code></pre>
   </div>
 </section>
 
@@ -452,35 +613,35 @@ governance:
   </div>
   <div class="card">
     <h2>Questions</h2>
-    <details class="q"><summary>Do I have to write YAML?</summary><div class="a">No. Setup, the framework draft and section 01 write the files from your answers. Edit them by hand only if you want to.</div></details>
+    <details class="q"><summary>Do I have to write YAML?</summary><div class="a">No. Setup, the conventions stage and the design stage write the files from your answers. Edit them by hand only if you want to.</div></details>
     <details class="q"><summary>Does it change anything in the legacy estate?</summary><div class="a">No. It reads the legacy estate only, builds in the target database, and keeps its records in the factory database. It classifies the estate without tagging it and attaches no monitors to it.</div></details>
-    <details class="q"><summary>Do I need a classification profile or policies first?</summary><div class="a">No. Governance has three modes, chosen at setup. <b>Analyse</b> (the default) classifies with Snowflake's native classifiers, which need no profile, and writes the proposed tags and policies for review, creating nothing. <b>Apply</b> also creates a tag-based masking policy and an entitlement-driven row access policy for the product (or reuses central ones), after gate 05 shows both bodies and every entitlement row. <b>Off</b> classifies nothing and treats every column as sensitive.</div></details>
+    <details class="q"><summary>Do I need a classification profile or policies first?</summary><div class="a">No. Governance has three modes, chosen at setup. <b>Analyse</b> (the default) classifies with Snowflake's native classifiers, which need no profile, and writes the proposed tags and policies for review, creating nothing. <b>Apply</b> also creates a tag-based masking policy and an entitlement-driven row access policy for the product (or reuses central ones), after the release gate shows both bodies and every entitlement row. <b>Off</b> classifies nothing and treats every column as sensitive.</div></details>
     <details class="q"><summary>Can the tables be Iceberg?</summary><div class="a">Yes. Choose Iceberg at setup with your external volume, and the FDP and BDP tables are built as Snowflake-managed Iceberg tables. Views stay views. See Data model, "How the tables are stored".</div></details>
     <details class="q"><summary>Why one role?</summary><div class="a">The control is your answer at each gate, recorded with your user name. Splitting build, steward and owner roles added grants and hand-offs without changing who decides. Consumer roles are used only to prove what each audience sees.</div></details>
-    <details class="q"><summary>How are teams kept apart in one project?</summary><div class="a">By folder: the central team owns <code>models/fdp/</code> and <code>models/bdp/shared/</code>, each domain owner owns its domain folders, and each use-case owner its use-case folder, with reviews assigned by path. Each domain has its own schemas, so grants can differ by domain. A domain BDP may <code>ref()</code> FDP and shared BDPs; reports and apps read BDP, UC or semantic only. A breaking change to a BDP others read is shown at the gate with its impact list and released, with its readers, in one dbt release.</div></details>
+    <details class="q"><summary>How are teams kept apart in one project?</summary><div class="a">By folder: the central team owns <code>models/fdp/</code> and <code>models/bdp/shared/</code>, each domain owner owns its domain folders, and each use-case owner its use-case folder, with reviews assigned by path. Each domain has its own schemas, so grants can differ by domain. A domain BDP may <code>ref()</code> FDP and central BDPs; reports and apps read BDP, UC or semantic only. A breaking change to a BDP others read is shown at the gate with its impact list and released, with its readers, in one dbt release.</div></details>
     <details class="q"><summary>Why both dbt tests and data metric functions?</summary><div class="a">Mostly it is only dbt tests: they run in every build and can stop it. A data metric function is added for a rule only where something outside the build needs the result, such as a consumer-facing quality signal or an alert.</div></details>
     <details class="q"><summary>Will it show me customer data?</summary><div class="a">No row values of sensitive columns. It classifies first, then shows only counts, distributions and the most common codes.</div></details>
     <details class="q"><summary>Which date does it build for?</summary><div class="a">The business date from the estate's batch clock, the latest closed day, never today's date. Analysis and parity use every closed date, and each card states the range it covers.</div></details>
     <details class="q"><summary>Does it need the lake?</summary><div class="a">No. Products are built from the AIM-V landing layer by default. Where a hydrated lake exists, the gap analysis says, source by source, when a product can read the lake instead.</div></details>
     <details class="q"><summary>Does it read the Teradata code?</summary><div class="a">The generated Snowflake SQL that actually runs comes first, with Snowflake's records of how it runs. The Teradata text is used only for readable names, untranslated objects and the intent behind emulated behaviour.</div></details>
-    <details class="q"><summary>What do I get at the end?</summary><div class="a">The estate's dbt project extended with the FDP, shared BDP, domain BDP and use-case models the product needs, with a test per DQ rule, BDP contracts with row access for reports to be built on, each top report query rewritten on the new product and proven against the legacy view, a semantic view and agent checked against BI queries per role, and a one-page evidence summary.</div></details>
+    <details class="q"><summary>What do I get at the end?</summary><div class="a">The estate's dbt project extended with the FDP, central BDP, domain BDP and use-case models the product needs, with a test per DQ rule, BDP contracts with row access for reports to be built on, each top report query rewritten on the new product and proven against the legacy view, a semantic view and agent checked against BI queries per role, and a one-page evidence summary.</div></details>
   </div>
   <div class="card">
     <h2>Terms</h2>
     <div class="tbl"><table><tbody>
       <tr><td style="width:24%"><b>AIM-V</b></td><td>The virtualisation layer that runs a Teradata estate on Snowflake unchanged.</td></tr>
-      <tr><td><b>Gate</b></td><td>The approval card at the end of a section.</td></tr>
+      <tr><td><b>Gate</b></td><td>The approval card at the end of a stage: conventions (once per estate), then design, proof and release per product.</td></tr>
       <tr><td><b>Estate file</b></td><td>One per estate, written by setup: connection, schemas, factory role, policies, naming patterns, and the estate profile.</td></tr>
-      <tr><td><b>Run record</b></td><td><code>runs/&lt;name&gt;/run.yaml</code>: what one product run was asked to build (views, dates, target), written at section 01.</td></tr>
+      <tr><td><b>Run record</b></td><td><code>runs/&lt;name&gt;/run.yaml</code>: what one product run was asked to build (views, dates, target), written when you confirm the views.</td></tr>
       <tr><td><b>Estate profile</b></td><td>Where AIM-V keeps the original Teradata SQL, the batch logs and the business-date clock. Part of the estate file.</td></tr>
       <tr><td><b>Factory role</b></td><td>The one role that reads, builds, governs and records your gate decisions.</td></tr>
       <tr><td><b>Entitlement table</b></td><td>Which role sees which audience values, one row each with its evidence. The row access policy reads it.</td></tr>
       <tr><td><b>Contract</b></td><td>A model whose column names and types dbt enforces, so a change cannot break consumers silently: every BDP model, shared or domain.</td></tr>
-      <tr><td><b>DQ rule</b></td><td>An expectation about the data found in the analysis, with its evidence and what it measures today. It becomes a dbt test, and a monitor (chosen at gate 05) only where a reason is stated.</td></tr>
+      <tr><td><b>DQ rule</b></td><td>An expectation about the data found in the analysis, with its evidence and what it measures today. It becomes a dbt test, and a monitor (chosen at the release gate) only where a reason is stated.</td></tr>
       <tr><td><b>Parity</b></td><td>The check that the new product returns the same results as the legacy views, with every difference explained.</td></tr>
       <tr><td><b>Business date</b></td><td>The day the data describes: the latest day the estate's batch clock has closed.</td></tr>
       <tr><td><b>Generated SQL</b></td><td>The Snowflake SQL AIM-V produced from the Teradata code: what actually runs today.</td></tr>
-      <tr><td><b>Shared BDP</b></td><td>A conformed dimension, shared fact, cross-system key or code list more than one domain uses: built once in <code>models/bdp/shared/</code>, owned by the central team, stored in the <code>bdp</code> location of domain <code>SHARED</code>.</td></tr>
+      <tr><td><b>Central BDP</b></td><td>A conformed dimension, shared fact, cross-system key or code list more than one domain uses: built once in <code>models/bdp/shared/</code>, owned by the central team, stored in the <code>bdp</code> location of domain <code>SHARED</code>.</td></tr>
       <tr><td><b>Domain BDP</b></td><td>A model in <code>models/bdp/&lt;domain&gt;/</code> holding one domain's definitions, owned by the domain owner.</td></tr>
       <tr><td><b>Central project</b></td><td>The one dbt project per estate (default folder <code>runs/central/dbt/</code>). Every product run extends it.</td></tr>
       <tr><td><b>Impact list</b></td><td>For a change to a BDP column: the models that ref it, the queries that read it and its lineage, shown at the gate.</td></tr>
@@ -488,12 +649,15 @@ governance:
       <tr><td><b>Retire candidate</b></td><td>A legacy view no report reads and nothing depends on, proposed for switch-off.</td></tr>
       <tr><td><b>Use-case BDP</b></td><td>A model shaped for one report or use case, built from BDP and owned by that use case.</td></tr>
       <tr><td><b>Facade</b></td><td>The legacy shape rebuilt from BDP so the parity tests compare like with like. For testing: by convention no BI is built on it.</td></tr>
-      <tr><td><b>Gap analysis</b></td><td>The factory's comparison of the AIM-V early layer with the hydrated lake, on the data, for what each product uses.</td></tr>
+      <tr><td><b>Result reference</b></td><td>How a number appears on a card or page: <code>{{R:&lt;result_id&gt;.&lt;COLUMN&gt;}}</code>, filled from the saved query result with its query id (ⓠ). A typed number stops the gate.</td></tr>
+      <tr><td><b>Gap analysis</b></td><td>Section 02 part D (tab Gap analysis): The factory's comparison of the AIM-V early layer with the hydrated lake, on the data, for what each product uses.</td></tr>
       <tr><td><b>Location</b></td><td>One schema with a fixed job (for example the BDP models, or the dbt project), one of nine named in the estate file and provided by an administrator.</td></tr>
-      <tr><td><b>Domain</b></td><td>The business area a product belongs to. It names the domain's schemas and folders. <code>SHARED</code> holds the shared BDPs.</td></tr>
+      <tr><td><b>Domain</b></td><td>The business area a product belongs to. It names the domain's schemas and folders. <code>SHARED</code> holds the central BDPs.</td></tr>
       <tr><td><b>Iceberg storage</b></td><td>Tables built as Snowflake-managed Apache Iceberg tables on the organisation's external volume, instead of standard Snowflake tables.</td></tr>
       <tr><td><b>External volume</b></td><td>The Snowflake object pointing at the organisation's cloud storage, where Iceberg data files are written.</td></tr>
       <tr><td><b>Governance mode</b></td><td>Apply, analyse (default) or off: whether the skill creates policies, only proposes them, or leaves governance out.</td></tr>
+      <tr><td><b>Stage</b></td><td>A group of sections that ends at one gate: estate conventions (once), then understand and design, build and prove, release.</td></tr>
+      <tr><td><b>Target data model</b></td><td>Your organisation's target logical data model (entities, attributes, keys, owners, classification), given at setup and loaded into <code>RUN.TARGET_LDM</code>. When given, the design matches to it and the proof card measures conformance with it.</td></tr>
       <tr><td><b>Gate part</b></td><td>One approver's share of a gate: project, domain or a use case.</td></tr>
     </tbody></table></div>
   </div>
@@ -512,7 +676,7 @@ const SKILLS = [
   gets:"The legacy database and schemas from the estate file.",
   returns:"The estate profile, then query results: counts, timings and query shapes, never row values of sensitive columns.",
   checks:"Each profile entry is proven with a query before it is written. Clones and copies are rejected.",
-  steps:[1,2,3,4,5,6,8]},
+  steps:[1,2,3,4,5,6,7,9]},
  {id:"snowflake-object-discovery",k:"ag",name:"Object discovery",
   what:"A Snowflake sub-agent that finds an object from a plain description.",
   does:"Finds the estate's records when their names are not known, for example the table holding the original Teradata view text.",
@@ -525,10 +689,10 @@ const SKILLS = [
   what:"The Snowflake skill for classification, tags, masking, row access and contacts.",
   does:"Classifies sensitive columns with Snowflake's native classifiers before any values are read (on the estate without tagging it). In section 05 creates the product's tag-based masking policy, entitlement table and row access policy (or reuses central ones), binds them to BDP, and sets the steward and support contacts.",
   when:"Section 02 (classification). Section 05 (policies and contacts).",
-  gets:"The categories found at gate 02, the audience column and entitlement evidence, the roles allowed to unmask, and any central objects named in the estate file.",
+  gets:"The categories found at the design gate, the audience column and entitlement evidence, the roles allowed to unmask, and any central objects named in the estate file.",
   returns:"The sensitive columns and their categories; which policies apply where.",
-  checks:"Each policy body and the entitlement rows are shown at gate 05 before they are created. What each consumer role sees is then proven with counts.",
-  steps:[4,7]},
+  checks:"Each policy body and the entitlement rows are shown at the release gate before they are created. What each consumer role sees is then proven with counts.",
+  steps:[4,8]},
  {id:"data-quality",k:"sk",name:"Data quality",
   what:"The Snowflake skill for data quality: assessments, monitor recommendations, expectations and circuit breakers.",
   does:"In section 02 measures the data (nulls, duplicates, freshness, valid values) and recommends checks, which become the DQ rules. In section 04 diffs a failing parity comparison. In section 05 attaches a data metric function only for the rules that state a reason.",
@@ -536,15 +700,15 @@ const SKILLS = [
   gets:"The columns and keys to measure; the DQ rules.",
   returns:"Measurements with their queries; the attached monitors and expectations.",
   checks:"Each DQ rule cites its evidence and is approved at the design gate. No monitors on the legacy tables.",
-  steps:[4,6,7]},
+  steps:[4,7,8]},
  {id:"dbt-snowflake-authoring",k:"ad",name:"Data modelling and dbt authoring",
   what:"A companion skill with the modelling and dbt authoring method, adapted for dbt Projects on Snowflake from dbt Labs' published agent skills.",
   does:"Plans each model backwards from the legacy view it replaces, places each rule in a layer, chooses how each model is built and reprocessed, and writes the YAML, contracts, tests and unit tests.",
   when:"Section 02 (design) and section 03 (build).",
   gets:"The views in scope, the evidence and rules, and your framework's layers and naming.",
   returns:"The design, the column mapping and numbered design decisions; then the models and tests.",
-  checks:"You approve the design at gate 02. The build verifier checks the project against it.",
-  steps:[4,5]},
+  checks:"You approve the design at the design gate. The build verifier checks the project against it.",
+  steps:[4,6]},
  {id:"dbt-projects-on-snowflake",k:"sk",name:"dbt Projects on Snowflake",
   what:"The Snowflake skill for running dbt projects inside Snowflake.",
   does:"Deploys the one project, runs builds and tests with EXECUTE DBT PROJECT, reads execution history, and schedules the optional parallel run as a suspended task chain.",
@@ -552,7 +716,7 @@ const SKILLS = [
   gets:"The dbt project folder and the target from the run record.",
   returns:"Build and test results from Snowflake.",
   checks:"Test results always come from Snowflake's execution history.",
-  steps:[5,6]},
+  steps:[6,7]},
  {id:"dbt-verify",k:"ag",name:"Build verifier",
   what:"A sub-agent that checks a dbt project independently of the agent that wrote it.",
   does:"Checks the one project against the design, the mapping and the DQ rules, that every BDP model has an enforced contract, and that no report-facing model reads FDP; reconciles rows, keys and totals layer by layer (FDP, BDP, UC, facade) against the legacy views.",
@@ -560,7 +724,7 @@ const SKILLS = [
   gets:"A written brief: design, mapping, rules, project, connection and business date, and the rule that it may fix models only.",
   returns:"VERIFIED or NOT VERIFIED, with each finding.",
   checks:"It may fix models but never tests. A build reported NOT VERIFIED cannot pass its gate.",
-  steps:[5,6]},
+  steps:[6,7]},
  {id:"agent-studio",k:"sk",name:"Semantic view and agent",
   what:"The Snowflake skills for creating semantic views and Cortex Agents, and testing agents.",
   does:"Creates the semantic view over BDP with descriptions and verified questions taken from how reports query the legacy views, then a Cortex Agent on it, and tests it.",
@@ -568,50 +732,123 @@ const SKILLS = [
   gets:"The BDP models, their descriptions and the report query patterns.",
   returns:"The semantic view and agent, and an AI vs BI comparison per consumer role.",
   checks:"Each question is asked of the agent and as plain SQL, as each consumer role; the answers must match, and out-of-scope questions must be refused.",
-  steps:[7]},
+  steps:[8]},
  {id:"data-products",k:"sk",name:"Data products",
   what:"The Snowflake skill for internal listings.",
   does:"Drafts an internal listing for the product.",
   when:"Section 05, optional.",
   gets:"The BDP models, contacts and description.",
   returns:"A draft listing.",
-  checks:"Published only after gate 05 is approved.",
-  steps:[7]}
+  checks:"Published only after the release gate is approved.",
+  steps:[8]}
 ];
 const STEPS = [
- {n:"Setup", t:"Set up the estate", s:"Once per estate, no gate",
-  does:"Discovers the estate: where AIM-V keeps its records, the consumer and landing schemas, the consumer roles and warehouse, the history baseline and your governance objects; asks for the schemas, the governance mode and how tables are stored. Writes the estate file and checks it live, including the external volume for Iceberg.",
-  see:"Each discovered value in one line, and at most four pre-filled questions for the rest.",
-  decide:"Confirm each screen. No gate: the framework and scope gates review it in context.", skills:["aimv-estate","snowflake-object-discovery"]},
- {n:"00", t:"Draft the framework", s:"Once per estate",
-  does:"Builds the estate's data model from what runs (every closed business date; earlier framework files and runs are not evidence), applies your modelling principles, and drafts the one dbt project, layers, conventions, BDP contract rules, products, shared BDPs and the bus matrix.",
-  see:"The data model page (style, the proposed facts and dimensions, why each model is in its layer), source to target, the principles check, and each convention with the query behind it.",
-  decide:"Gate 00: the framework, in parts: project (the central lead: layers, the dbt project and shared BDPs); domain (each domain owner: their product's boundary).", skills:["aimv-estate"]},
- {n:"01", t:"Scope", s:"Which views to rebuild",
-  does:"Lists the consumer views by how often reports read them, writes the run record from your choice, checks it live, and summarises the estate for those views: the latest business date, batch cost, readers and dependencies.",
-  see:"The ranked views, one view's generated SQL, the batch cost, and a proposed scope with retire candidates.",
-  decide:"Gate 01: the scope.", skills:["aimv-estate"]},
- {n:"02", t:"Analyse and design", s:"Evidence, DQ rules and the design",
-  does:"Traces lineage, classifies before reading values, measures the data, reads the generated SQL for each business rule, re-tests the framework's key findings with the batch's own joins, and tests every assumption with a query. Turns the findings into DQ rules (each with what it measures today), then refines the framework's data model for this product: facts and dimensions, grain, keys, which shared BDPs it reads or adds, where each rule goes and who owns it (project, domain or a use case), and the mapping of every column a report reads.",
-  see:"What we found, in up to 10 plain items; the refined data model with what changed since the framework and why; the DQ rules with today's values; and one numbered decision per non-obvious choice, including the audience column for row access.",
-  decide:"Gate 02: the evidence, DQ rules, gap analysis and design, in parts: project (FDP, shared BDPs), domain (domain BDP, semantic) and each use case. A refuted assumption without a design response blocks approval.", skills:["data-governance","data-quality","aimv-estate","dbt-snowflake-authoring"]},
- {n:"03", t:"Build", s:"Models and tests together",
-  does:"Extends the estate's one dbt project with the FDP models, shared and domain BDP models (with enforced contracts), use-case BDPs and facades for testing this product needs, one dbt test per DQ rule (built as standard or Iceberg tables, as the estate says), unit tests and legacy-comparison tests; then deploys it. A change to a BDP column others read comes with its impact list. The build verifier checks it against the design.",
-  see:"One model per layer next to the legacy SQL it replaces, the test-per-rule check, and the verifier's result.",
-  decide:"Gate 03: the build. A build reported NOT VERIFIED cannot be approved.", skills:["dbt-snowflake-authoring","dbt-projects-on-snowflake","dbt-verify","aimv-estate"]},
- {n:"04", t:"Deploy and test", s:"New results against legacy",
-  does:"With Iceberg storage, first builds one probe table on the external volume. Builds the project for each closed business date, runs the tests and comparisons, replays the reports' own queries, rewritten on the new product, against the legacy view, and reconciles layer by layer. Optionally runs alongside the legacy batch for each newly closed day.",
-  see:"Test results by folder, and a parity ledger explaining every difference (a legacy defect, an approved correction, a formatting difference, a source gap or a fixed bug), each with its owner: project, domain or use case.",
-  decide:"Gate 04: parity. Not possible while a blocking test fails or the verifier reports open errors.", skills:["dbt-projects-on-snowflake","dbt-verify","data-quality","aimv-estate"]},
- {n:"05", t:"Serve and govern", s:"Access, monitors, semantic view, agent",
-  does:"Creates the masking and row access policies from the approved bodies (or reuses central ones), binds them to BDP, checks that consumer roles read BDP, UC or semantic and never FDP, flags any BI reading a facade, proves what each consumer role sees, chooses monitors from the built tables' measured values (only for DQ rules with a stated reason), sets contacts, builds the semantic view and agent, and compares the agent's answers with BI queries per role.",
-  see:"Rows and masked columns per role (counts only), the monitors, and the AI vs BI table.",
-  decide:"Gate 05: serving and governance, and whether to list the product.", skills:["data-governance","data-quality","agent-studio","data-products"]},
- {n:"06", t:"Evidence", s:"One page",
-  does:"Writes EVIDENCE.md from the outputs only, as a handover in parts (project, domain and each use case): what was built, parity, governance, cost, who decided what, which skills were used, and what was not covered.",
-  see:"The one-page evidence summary and the run report.", decide:"No gate.", skills:["aimv-estate"]}
+ {n:"Setup", t:"Set up the estate", g:0, s:"Estate conventions · once per estate · no gate of its own",
+  why:"Records everything about the estate the later steps need, so no one writes a settings file.",
+  does:["Takes the names your administrator provided (the factory role, warehouses and each schema) and checks each with one query (<code>show grants on schema</code>); it searches only for one you mark not known.",
+        "Asks the governance mode (analyse, apply or off) and how tables are stored (standard, or Snowflake-managed Iceberg on your external volume, which it verifies can be written to).",
+        "Takes where the AIM-V estate keeps its records from you (the generated SQL, the Teradata text, the batch logs, the business-date clock) and checks each one live.",
+        "Takes the consumer and landing schemas and the hydrated lake (or none) from you; saves access and query history once (<code>RUN.AH_EXTRACT</code>, <code>RUN.QH_EXTRACT</code>) and finds the consumer roles and warehouse there; asks the names of any governance objects to reuse.",
+        "Writes the estate file and checks every object in it exists and is readable.",
+        "Asks whether there is a target logical data model and where it is (a file or a table; it is never searched for). If there is one, checks it and loads it into <code>RUN.TARGET_LDM</code> with its name and version."],
+  writes:"<code>framework/estate.yaml</code>; if anything is missing, <code>PREREQUISITES.md</code> and the grant SQL for the administrator.",
+  see:"Two text screens, one for the estate and the lake and one for the locations; each name checked, and each value derived from Snowflake on one line.",
+  decide:"Confirm or correct each screen. There is no gate here: the conventions gate reviews the setup, and each product's design gate reviews it again in context.",
+  skills:["aimv-estate","snowflake-object-discovery"]},
+ {n:"00", t:"Draft the framework", g:0, s:"Estate conventions · once per estate · conventions gate",
+  why:"Agrees the conventions every product follows before the first one is built, so products fit together.",
+  does:["Reads what the estate runs, over every closed business date: the entities and how they join, which tables hold the same entity in different source systems, shared code lists, how history is kept.",
+        "Checks each of your modelling principles against the evidence: followed, departed from with a reason, or in conflict.",
+        "Proposes the layers in the one dbt project, naming, history and key conventions, and default tests.",
+        "Lists the data products by domain with their owners, the central BDPs every domain will read, and a bus matrix of business processes against shared dimensions.",
+        "With a target data model: its entities become the planned central and domain entities, its relationships the bus matrix, and its attribute names the naming conventions. Each departure from it is recorded with its reason."],
+  writes:"<code>framework/data_product_framework.yaml</code>, the data model page and the principles check.",
+  see:"The proposed data model (facts and dimensions, why each model sits in its layer), each convention with the query that supports it, and the principles check.",
+  decide:"The conventions gate, in parts: the central lead approves the layers, the project and the central BDPs; each domain owner approves their product's boundary.",
+  skills:["aimv-estate"]},
+ {n:"01", t:"Scope", g:1, s:"Stage 1, understand and design · per product · no gate of its own",
+  why:"Picks which legacy views this product rebuilds, using how much reports actually read them.",
+  does:["Lists the consumer views, ranked by how often reports read them; views no one reads go to the bottom as retire candidates.",
+        "Asks which views to rebuild, the domain, and optionally a limit on business days for a small first run.",
+        "Writes the run record and checks it live.",
+        "Summarises the chosen views: latest business date, batch cost, who reads them and what they depend on."],
+  writes:"<code>runs/&lt;name&gt;/run.yaml</code> (the run record).",
+  see:"The ranked views, the generated SQL of one view, the batch cost, and the proposed scope with retire candidates.",
+  decide:"Confirm the views in the conversation. There is no scope gate: the design card opens with the scope as confirmed, and approving the design approves it.",
+  skills:["aimv-estate"]},
+ {n:"02", t:"Analyse and design", g:1, s:"Stage 1, understand and design · per product · design gate",
+  why:"Finds out what the legacy views really do, on the data, and designs the replacement from that evidence.",
+  does:["Traces lineage from each view back to its landing tables, and reads which reports and columns use it.",
+        "Classifies sensitive columns before reading any values (unless governance is off), then shows counts only.",
+        "Reads each business rule from the generated SQL that runs, and tests every assumption with a query.",
+        "Measures data quality and turns the findings into DQ rules, each with what it measures on the legacy estate today.",
+        "Designs the product: facts and dimensions, grain and keys, which central BDPs it reads or adds, where each rule goes (FDP, central BDP, domain BDP, use case or facade) and who owns it, and the column mapping.",
+        "With a target data model: matches every column reports read to a target attribute (MATCH, CONFIRM or NONE) and lists the gaps both ways: target attributes with no source, and read columns the target does not model."],
+  writes:"<code>analysis/</code> (findings, data model, <code>dq_rules.yaml</code>) and <code>design/</code> (mapping, design decisions).",
+  see:"Up to ten plain findings, the data model with what changed since the framework, the DQ rules with today's values, and one numbered decision per non-obvious choice, including the audience column for row access.",
+  decide:"The design gate, in parts: project (the central lead: FDP and central BDPs), domain (the domain owner: domain BDPs and semantic view), each use case, and the hydration part when a lake is compared. A refuted assumption with no design response blocks approval.",
+  skills:["data-governance","data-quality","aimv-estate","dbt-snowflake-authoring"]},
+ {n:"02D", t:"Hydration gap analysis", g:1, s:"Stage 1, understand and design · when a lake is named · part of the design gate",
+  why:"Measures on the data whether the hydrated lake can feed this product, and decides source by source whether FDP reads the lake or the AIM-V landing. Runs on a sample first; a source is cleared for the lake only on its full history.",
+  does:["D1: lists the landing tables and columns the product uses, and who needs each.",
+        "D2: matches lake columns to landing columns by their values, so renamed columns are found.",
+        "D3: compares rows on the matched keys per business date: missing populations and grain differences. D3b names the filter the missing rows share, and their amount.",
+        "D4: compares history depth and arrival time against what the product needs.",
+        "D5: compares every mapped value. D5b finds the logic behind each difference from the data: a lookup or code mapping, a formula, or a condition.",
+        "D6: tests each explanation (from Ab Initio outputs, reference data or the D5 results) as SQL on the matched rows, and records the rules with their coverage.",
+        "D7: gives each source and the product a status: READY, READY WITH RULES or BLOCKED."],
+  writes:"<code>analysis/hydration/</code>: the demand set, column map, gaps, <code>register.md</code> and <code>change_requests.md</code>.",
+  see:"The gap register with the evidence for each gap (counts only), the status per source, and the change requests ranked by what they unblock.",
+  decide:"The hydration team signs the hydration part of the design gate. The design records, per source, whether FDP reads the lake or the AIM-V landing. See the Gap analysis tab.",
+  skills:["aimv-estate"]},
+ {n:"03", t:"Build", g:2, s:"Stage 2, build and prove · per product · approved at the proof gate",
+  why:"Writes the dbt models and their tests in the estate's one project, exactly as the design gate approved.",
+  does:["Adds FDP models for any new sources, and the central BDPs this product needs (or reads the ones already built).",
+        "Adds the domain's folder block on its first product, then its domain BDPs with enforced contracts, use-case BDPs, and facades for testing.",
+        "Writes one dbt test per DQ rule, unit tests for the business rules, and the legacy-comparison tests.",
+        "Builds tables as standard or Iceberg, as the estate says; a change to a BDP column others read comes with its impact list.",
+        "Deploys the project, and has the build verifier check it against the design.",
+        "With a target data model: starts each contract from the target's names, types, descriptions and key tests."],
+  writes:"Models and tests in <code>runs/central/dbt/</code>, deployed as the estate's dbt project object.",
+  see:"One model per layer next to the legacy SQL it replaces, the check that every DQ rule has a test, and the verifier's result.",
+  decide:"Nothing at this step: the build is approved with parity at the proof gate. A build the verifier reports as NOT VERIFIED blocks that gate.",
+  skills:["dbt-snowflake-authoring","dbt-projects-on-snowflake","dbt-verify","aimv-estate"]},
+ {n:"04", t:"Deploy and test", g:2, s:"Stage 2, build and prove · per product · proof gate",
+  why:"Proves the new product returns the legacy results, business date by business date.",
+  does:["With Iceberg storage, first builds one probe table on the external volume.",
+        "Builds the product's models and everything upstream for each closed business date, and runs every test.",
+        "Compares the new results with the legacy views, and replays each report's own query, rewritten on the new product.",
+        "Reconciles layer by layer, and records each difference in the parity ledger with its cause and owner.",
+        "Optionally sets up a run alongside the legacy batch for each newly closed day.",
+        "With a target data model: measures the built model against it, attribute by attribute: conforms, missing, extra, or a type, name or description difference."],
+  writes:"<code>build/</code> results and <code>design/parity_ledger.md</code>.",
+  see:"Test results by folder, and the parity ledger: every difference explained (legacy defect, approved correction, formatting, source gap or fixed bug) with its owner (project, domain or use case).",
+  decide:"The proof gate, in parts (central and domain): the build and parity together. It cannot be approved while a blocking test fails, the verifier reports open errors, or a repeat run differs from the first.",
+  skills:["dbt-projects-on-snowflake","dbt-verify","data-quality","aimv-estate"]},
+ {n:"05", t:"Serve and govern", g:3, s:"Stage 3, release · per product · release gate",
+  why:"Makes the product safe and usable for its readers: access, quality monitoring, and a semantic view and agent.",
+  does:["By governance mode: applies masking and row access policies to the BDPs (apply), writes them as proposals for review (analyse), or skips them (off).",
+        "With apply, proves what each consumer role can see, using counts.",
+        "Checks consumer roles read BDP, use case or semantic and never FDP, and flags any BI tool reading a facade.",
+        "Adds a data metric function only for DQ rules that give a reason, using the values measured on the built tables.",
+        "Builds the semantic view and agent, and compares the agent's answers with the BI queries, per role.",
+        "With a target data model: its classification and owners seed the tags and row access (Snowflake classification still confirms them), and its descriptions and synonyms feed the semantic view."],
+  writes:"<code>governance/</code> (policies or proposals) and <code>semantic/</code> (semantic view, agent, AI vs BI results).",
+  see:"Rows and masked columns per role (counts only), the monitors added, and the table of agent answers against BI answers.",
+  decide:"The release gate (the domain data owner): serving and governance, and whether to list the product internally.",
+  skills:["data-governance","data-quality","agent-studio","data-products"]},
+ {n:"06", t:"Evidence", g:3, s:"Stage 3, release · per product · after the release gate, no gate of its own",
+  why:"Hands the product over with a record of what was built, how it was proven and who decided.",
+  does:["Writes a one-page evidence summary from the outputs only, in parts for the project, the domain and each use case.",
+        "Covers what was built, parity, governance, cost, each decision and who made it, the skills used, and what was not covered.",
+        "Adds the domain to the project README's table of domains."],
+  writes:"<code>runs/&lt;name&gt;/EVIDENCE.md</code> and <code>report.html</code>.",
+  see:"The evidence page and the run report.",
+  decide:"Nothing: this is the release handover, written after the release gate.",
+  skills:["aimv-estate"]}
 ];
 
+const STAGES = [{n:"Once", t:"Estate conventions"}, {n:"1", t:"Understand and design"}, {n:"2", t:"Build and prove"}, {n:"3", t:"Release"}];
 const $ = id => document.getElementById(id);
 const byId = Object.fromEntries(SKILLS.map(s => [s.id, s]));
 const chip = id => `<button class="chip" data-skill="${id}"><span class="dot ${byId[id].k}"></span>${byId[id].name}</button>`;
@@ -626,12 +863,14 @@ function showTab(name, push = true) {
 function showStep(i) {
   const s = STEPS[i-1];
   document.querySelectorAll("#steplist button").forEach(b => b.classList.toggle("on", +b.dataset.step === i));
-  const label = n => /^\d/.test(n) ? "Section " + n : n;
+  const label = n => /^\d/.test(n) ? "Section " + n.replace(/^(\d+)D$/, "$1 part D") : n;
   $("stepdetail").innerHTML = `
    <h2><span class="kind sk">${label(s.n)}</span>${s.t}</h2>
    <p class="muted">${s.s}</p>
+   <p class="lead">${s.why}</p>
    <div class="facts">
-    <div>What it does</div><div>${s.does}</div>
+    <div>What it does</div><div><ol class="sdo">${s.does.map(x => `<li>${x}</li>`).join("")}</ol></div>
+    <div>What it writes</div><div>${s.writes}</div>
     <div>What you see</div><div>${s.see}</div>
     <div>Skills used</div><div>${s.skills.length ? s.skills.map(chip).join("") : "None. The agent does this step itself."}</div>
    </div>
@@ -656,8 +895,9 @@ function showSkill(id) {
   showTab("skills", false); history.replaceState(null, "", "#skill-" + id);
 }
 
-$("flow").innerHTML = STEPS.map((s,i) => `<button data-step="${i+1}"><b>${s.n}</b>${s.t}</button>`).join("");
-$("steplist").innerHTML = `<div class="g">The steps</div>` + STEPS.map((s,i) => `<button data-step="${i+1}"><span class="n">${s.n}</span>${s.t}</button>`).join("");
+$("flow").innerHTML = STAGES.map((g,k) => `<button data-step="${STEPS.findIndex(s => s.g === k)+1}"><b>${g.n}</b>${g.t}</button>`).join("");
+$("steplist").innerHTML = STAGES.map((g,k) => `<div class="g">${k ? "Stage " + g.n + ": " : ""}${g.t}</div>` +
+  STEPS.map((s,i) => s.g === k ? `<button data-step="${i+1}"><span class="n">${s.n}</span>${s.t}</button>` : "").join("")).join("");
 $("skilllist").innerHTML = ["sk","ad","ag"].map(k => `<div class="g">${KIND[k]}s</div>` +
   SKILLS.filter(s => s.k === k).map(s => `<button data-skill="${s.id}"><span class="dot ${k}"></span>${s.name}</button>`).join("")).join("");
 
@@ -690,7 +930,7 @@ $("find").addEventListener("keydown", e => {
 const h = location.hash.slice(1);
 if (h.startsWith("step-")) showStep(+h.slice(5));
 else if (h.startsWith("skill-") && byId[h.slice(6)]) showSkill(h.slice(6));
-else if (["gates", "slice", "framework", "layers", "dq"].includes(h)) { showTab(["layers","dq"].includes(h) ? "model" : "run", false); setTimeout(() => $(h).scrollIntoView(), 0); }
+else if (["gates", "slice", "framework", "layers", "dq", "ldm"].includes(h)) { showTab(["layers","dq","ldm"].includes(h) ? "model" : "run", false); setTimeout(() => $(h).scrollIntoView(), 0); }
 else showTab(document.getElementById(h) && document.getElementById(h).classList.contains("panel") ? h : "overview", false);
 // a tab hash (#files): the browser scrolls to the panel after load; start at the top, under the sticky header
 if (document.getElementById(h) && document.getElementById(h).classList.contains("panel")) window.addEventListener("load", () => window.scrollTo(0, 0));

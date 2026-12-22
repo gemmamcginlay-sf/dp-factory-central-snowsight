@@ -1,0 +1,6 @@
+entity,entity_description,attribute,attribute_description,data_type,is_key,key_type,references_entity,references_attribute,nullable,domain,owner,classification,synonyms
+customer,A party the bank holds an account for,customer_key,Enterprise key of the customer,string,true,PK,,,false,Party,<owner role or team>,internal,customer_id;cust_key
+customer,A party the bank holds an account for,customer_name,Legal name of the customer,string,false,,,,true,Party,<owner role or team>,confidential,cust_name
+account,An account held by a customer,account_key,Enterprise key of the account,string,true,PK,,,false,Account,<owner role or team>,internal,account_id
+account,An account held by a customer,customer_key,The customer holding the account,string,true,FK,customer,customer_key,false,Account,<owner role or team>,internal,
+account,An account held by a customer,currency_code,ISO 4217 currency of the account,varchar(3),false,,,,false,Account,<owner role or team>,public,ccy;currency

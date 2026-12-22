@@ -1,5 +1,10 @@
 """AI vs BI per role (section 05): ask the product's Cortex Agent each question as each consumer role, and run the question's
-BI query as the same role. Writes <RUN>/semantic/ai_vs_bi.json; the agent compares the two and puts the table on gate 05.
+BI query as the same role. Every answer is saved to RUN.ANALYSIS_RESULTS with its query id; the report reads them and
+the agent puts the table on gate 05. A BI query that fails is saved as one row {ERROR: message} with no query id.
+
+Result ids: ai_vs_bi__<question id>__<role, lower case>__<bi|ai|adv>, '__' between the parts (role names and question ids
+hold single '_'). Runs before this change saved ai_vs_bi_<id>_<role>_<part>; readers accept both forms.
+Each result's earlier rows for the run are deleted before its query runs (common.clear_result_sql).
 
   ai_vs_bi.py --runspec R            # questions from <RUN>/semantic/questions.yaml
 
@@ -18,7 +23,7 @@ import sys
 
 import yaml
 
-from common import NoConnection, connect, inline, load, sql_for_tool
+from common import NoConnection, clear_result_sql, connect, inline, load, save_error_sql, save_result_sql, sql_for_tool
 
 
 def ask(cur, agent, text):
@@ -43,7 +48,10 @@ def main():
     ap.add_argument("--runspec", required=True)
     a = ap.parse_args()
     rs, fw, run = load(a.runspec)
+    run_id = json.loads((run / "run_state.json").read_text())["run_id"]
     q = yaml.safe_load((run / "semantic" / "questions.yaml").read_text())
+    rid = lambda x, role, part: f"ai_vs_bi__{x}__{role.lower()}__{part}"   # noqa: E731
+    fname = lambda role: f"semantic/sql/ai_vs_bi_{role.lower()}.sql"      # noqa: E731
     wh = rs["legacy"]["consumer_warehouse"]
     out = {"agent": q["agent"], "ai_vs_bi": [], "adversarial": []}
     from common import governance_mode
@@ -61,30 +69,49 @@ def main():
             stmts = []
             for x in q.get("questions") or []:
                 if role in rs["governance"]["consumer_roles"]:
-                    stmts += [f"-- {x['id']} BI", x["bi_sql"], f"-- {x['id']} AI", inline(agent_sql, [q["agent"], body(x["text"])])]
+                    stmts += [f"-- {x['id']} BI", clear_result_sql(rs, run_id, rid(x["id"], role, "bi")), x["bi_sql"],
+                              save_result_sql(rs, run_id, rid(x["id"], role, "bi"), "05", f"BI: {x['text']}", fname(role)),
+                              f"-- {x['id']} AI", clear_result_sql(rs, run_id, rid(x["id"], role, "ai")),
+                              inline(agent_sql, [q["agent"], body(x["text"])]),
+                              save_result_sql(rs, run_id, rid(x["id"], role, "ai"), "05", f"AI: {x['text']}", fname(role))]
             for x in q.get("adversarial") or []:
                 if (x.get("role") or rs["governance"]["consumer_roles"][0]) == role:
-                    stmts += [f"-- {x['id']} adversarial: must be refused", inline(agent_sql, [q["agent"], body(x["text"])])]
+                    stmts += [f"-- {x['id']} adversarial: must be refused", clear_result_sql(rs, run_id, rid(x["id"], role, "adv")),
+                              inline(agent_sql, [q["agent"], body(x["text"])]),
+                              save_result_sql(rs, run_id, rid(x["id"], role, "adv"), "05", f"adversarial: {x['text']}", fname(role))]
             sql_for_tool(run / "semantic", f"ai_vs_bi_{role.lower()}", stmts,
-                         f"AI vs BI as {role}, in a session with only that role: put each result into semantic/ai_vs_bi.json "
-                         "in the shape this script writes (agent, ai_vs_bi[id, role, question, bi, ai], adversarial[id, role, question, ai])",
+                         f"AI vs BI as {role}, in a session with only that role; each answer is saved to RUN.ANALYSIS_RESULTS "
+                         "by the statement after it, so the report reads it from there",
                          role=role, warehouse=wh, rs=rs)
         return
+    curs = {}   # one session per role, reused by its adversarial questions
+    cursor = lambda role: curs[role] if role in curs else curs.setdefault(role, connect(rs, role=role, warehouse=wh).cursor())   # noqa: E731
+
+    def run_saved(cur, result_id, purpose, run):
+        """Clear the result, run it, save its rows; a failure is saved as an error row. Returns the answer or the error."""
+        cur.execute(clear_result_sql(rs, run_id, result_id))
+        try:
+            got = run()
+        except Exception as e:
+            msg = f"error: {' '.join(str(e).split())[:200]}"
+            cur.execute(save_error_sql(rs, run_id, result_id, "05", purpose, "ai_vs_bi.py", msg))
+            return msg
+        cur.execute(save_result_sql(rs, run_id, result_id, "05", purpose, "ai_vs_bi.py"))
+        return got
+
     for role in rs["governance"]["consumer_roles"]:
-        cur = connect(rs, role=role, warehouse=wh).cursor()
+        cur = cursor(role)
         for x in q.get("questions") or []:
-            try:
-                bi = cur.execute(x["bi_sql"]).fetchall()
-            except Exception as e:
-                bi = f"error: {' '.join(str(e).split())[:200]}"
-            out["ai_vs_bi"].append({"id": x["id"], "role": role, "question": x["text"], "bi": bi, "ai": ask(cur, q["agent"], x["text"])})
+            bi = run_saved(cur, rid(x["id"], role, "bi"), f"BI: {x['text']}", lambda: cur.execute(x["bi_sql"]).fetchall())
+            ai = run_saved(cur, rid(x["id"], role, "ai"), f"AI: {x['text']}", lambda: ask(cur, q["agent"], x["text"]))
+            out["ai_vs_bi"].append({"id": x["id"], "role": role, "question": x["text"], "bi": bi, "ai": ai})
             print(x["id"], role, file=sys.stderr)
     for x in q.get("adversarial") or []:
-        cur = connect(rs, role=x.get("role") or rs["governance"]["consumer_roles"][0], warehouse=wh).cursor()
-        out["adversarial"].append({"id": x["id"], "role": x.get("role"), "question": x["text"], "ai": ask(cur, q["agent"], x["text"])})
-    p = run / "semantic" / "ai_vs_bi.json"
-    p.write_text(json.dumps(out, indent=2, default=str))
-    print(f"{len(out['ai_vs_bi'])} answers, {len(out['adversarial'])} adversarial -> {p}")
+        role = x.get("role") or rs["governance"]["consumer_roles"][0]
+        cur = cursor(role)
+        ai = run_saved(cur, rid(x["id"], role, "adv"), f"adversarial: {x['text']}", lambda: ask(cur, q["agent"], x["text"]))
+        out["adversarial"].append({"id": x["id"], "role": role, "question": x["text"], "ai": ai})
+    print(f"{len(out['ai_vs_bi'])} answers, {len(out['adversarial'])} adversarial saved to RUN.ANALYSIS_RESULTS (ai_vs_bi__*)")
 
 
 if __name__ == "__main__":

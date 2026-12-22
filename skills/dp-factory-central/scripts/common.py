@@ -32,8 +32,46 @@ PKG = _home()
 IN_WORKSPACE = ".snowflake" in SKILL_DIR.parts and PKG != pathlib.Path.home().resolve()
 SECTIONS = ["01", "02", "03", "04", "05", "06"]
 FRAMEWORK_SECTIONS = ["00"]   # framework mode: draft the estate's data product framework
-SECTION_GATE = {"00": "framework", "01": "scope", "02": "design", "03": "build", "04": "parity", "05": "serve_govern", "06": None}
-GATES = ["framework", "scope", "design", "build", "parity", "serve_govern"]
+# Four stages, each closed by one gate on its last gated section; 06 runs after the release gate as the handover page.
+STAGES = [("estate", "Estate conventions", ["setup", "00"], "conventions"),
+          ("design", "Understand and design", ["01", "02"], "design"),
+          ("proof", "Build and prove", ["03", "04"], "proof"),
+          ("release", "Release", ["05", "06"], "release")]
+GATES = [g for _, _, _, g in STAGES]
+GATE_SECTION = {"conventions": "00", "design": "02", "proof": "04", "release": "05"}   # the section that carries the gate
+SECTION_GATE = {s: next((g for g, x in GATE_SECTION.items() if x == s), None) for s in ["00"] + SECTIONS}
+STAGE_GATE = {st: g for st, _, _, g in STAGES}
+# the gate names before the regrouping: old APPROVALS rows, card files and commands still resolve
+GATE_ALIASES = {"framework": "conventions", "scope": "design", "design": "design", "build": "proof", "parity": "proof",
+                "serve_govern": "release"}
+# the old gate whose approval counts as the new one (an old scope or build approval alone does not)
+GATE_OLD_APPROVAL = {"conventions": "framework", "design": "design", "proof": "parity", "release": "serve_govern"}
+# gate card file names (gates/<file>); reading also accepts the old names
+GATE_CARD = {g: f"{GATE_SECTION[g]}_{g}.md" for g in GATES}
+GATE_OLD_CARDS = {"conventions": ["00_framework.md"], "design": ["01_scope.md"], "proof": ["03_build.md", "04_parity.md"],
+                  "release": ["05_serve_govern.md"]}
+
+
+def stage_of(section):
+    """'02' -> 'design'; 'setup' -> 'estate'."""
+    return next((st for st, _, secs, _ in STAGES if section in secs), None)
+
+
+def gate_of(section):
+    """The gate a section ends at: only the last gated section of a stage carries it (00, 02, 04, 05); else None."""
+    return SECTION_GATE.get(section)
+
+
+def canonical_gate(g):
+    """A gate id, old gate name or stage id -> the gate id; None when it is none of them."""
+    if g in GATES:
+        return g
+    return GATE_ALIASES.get(g) or STAGE_GATE.get(g)
+
+
+def gate_names(gate):
+    """The gate id and its old names, the id first: what evidence files and APPROVALS rows may be keyed by."""
+    return [gate] + [o for o, n in GATE_ALIASES.items() if n == gate and o != gate]
 # keys of the estate file that belong to the estate run itself and are not inherited by product run specs
 ESTATE_ONLY = {"mode", "run_id_prefix", "product", "run_dir", "principles", "subject_area"}
 RUN_RECORDS = (PKG / "runs",)   # runs/<name>/run.yaml, written by the skill at section 01
@@ -368,12 +406,47 @@ def sql_for_tool(run, name, statements, why, role=None, warehouse=None, rs=None)
     return p
 
 
+def _lit(v):
+    return "'" + str(v).replace("'", "''") + "'"
+
+
+def clear_result_sql(rs, run_id, result_id):
+    """The statement BEFORE an analysis query: removes this run's earlier rows of the result, so a re-run keeps only the
+    latest and the save after the query still reads it with last_query_id(-1)."""
+    return f"delete from {location(rs, None, 'run')}.ANALYSIS_RESULTS where run_id = {_lit(run_id)} and result_id = {_lit(result_id)}"
+
+
+def save_result_sql(rs, run_id, result_id, section, purpose, sql_file, back=1):
+    """The statement after an analysis query: every row of its result into RUN.ANALYSIS_RESULTS, with the query id
+    (references/evidence.md "Saving a result"). back: how many statements ago the query ran. Put clear_result_sql before
+    the query (not here: a delete between the query and this insert would move last_query_id)."""
+    runloc = location(rs, None, "run")
+    q = _lit
+    return (f"insert into {runloc}.ANALYSIS_RESULTS (run_id, result_id, section, purpose, sql_file, seq, row_data, query_id) "
+            f"select {q(run_id)}, {q(result_id)}, {q(section)}, {q(purpose)}, {q(sql_file)}, row_number() over (order by 1), "
+            f"object_construct_keep_null(*), last_query_id(-{back}) from table(result_scan(last_query_id(-{back})))")
+
+
+def save_error_sql(rs, run_id, result_id, section, purpose, sql_file, error):
+    """A query that failed is saved as one row {ERROR: message} with no query id, so the report shows the failure."""
+    q, runloc, msg = _lit, location(rs, None, "run"), " ".join(str(error).split())[:500]
+    return (f"insert into {runloc}.ANALYSIS_RESULTS (run_id, result_id, section, purpose, sql_file, seq, row_data, query_id) "
+            f"select {q(run_id)}, {q(result_id)}, {q(section)}, {q(purpose)}, {q(sql_file)}, 1, "
+            f"object_construct('ERROR', {q(msg)}), null")
+
+
 def inline(sql, params):
     """Bind %s parameters as quoted literals, for SQL written to a file instead of executed."""
-    for v in params or ():
-        lit = "null" if v is None else str(v) if isinstance(v, (int, float)) else "'" + str(v).replace("'", "''") + "'"
-        sql = sql.replace("%s", lit, 1)
-    return sql
+    parts, params = sql.split("%s"), list(params or ())   # positional: a value holding %s is never substituted again
+    out = [parts[0]]
+    for i, part in enumerate(parts[1:]):
+        if i < len(params):
+            v = params[i]
+            out.append("null" if v is None else str(v) if isinstance(v, (int, float)) else "'" + str(v).replace("'", "''") + "'")
+        else:
+            out.append("%s")
+        out.append(part)
+    return "".join(out)
 
 
 def now():

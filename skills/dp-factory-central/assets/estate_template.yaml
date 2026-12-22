@@ -1,7 +1,7 @@
-# dp-factory-central estate file: one per estate. `/dp-factory-central setup` writes it (sections/setup.md) from discovery and a short
+# dp-factory-central estate file: one per estate. `/dp-factory-central setup` writes it (sections/setup.md) from the names the user gives and a short
 # interview; you do not need to write it by hand. Product runs inherit everything here; their own record
-# (runs/<product>/run.yaml) holds only the views chosen at gate 01 and the choices made at later gates.
-# It is also the framework run spec: `/dp-factory-central framework` reads it (mode: framework).
+# (runs/<product>/run.yaml) holds only the views chosen at the design gate and the choices made at later gates.
+# It is also the framework run spec: `/dp-factory-central conventions` (alias `framework`) reads it (mode: framework).
 mode: framework
 run_id_prefix: fw
 product: <ESTATE_NAME>_FRAMEWORK          # label on the framework gate card
@@ -45,13 +45,14 @@ target:
   factory_role: <FACTORY_ROLE>            # reads, builds, governs and records gate decisions
   factory_warehouse: <FACTORY_WAREHOUSE>
   warehouse: <BUILD_WAREHOUSE>            # dbt builds
+  # factory_heavy_warehouse: <HEAVY_WAREHOUSE>   # optional: a larger warehouse for parity, the lake comparison and builds
   database_pattern: "<PREFIX>_{PRODUCT}"  # each product's target database
 
 governance:                               # setup asks only for what exists already; everything else the skill creates
   mode: analyse                           # apply: create and bind policies | analyse: propose only (default) | off: none
   schema: <FACTORY_DATABASE>.GOVERNANCE   # where the skill creates tags, policies, entitlements and contacts
   consumer_roles: [<CONSUMER_ROLE>]       # from access history on the consumer schemas
-  unmask_roles: []                        # roles that see PII in clear; confirmed at gate 05
+  unmask_roles: []                        # roles that see PII in clear; confirmed at the release gate
   # use:                                  # optional: existing central objects the skill binds instead of creating its own
   #   classification_profile: <DB>.<SCHEMA>.<PROFILE>   # default: native SYSTEM$CLASSIFY
   #   pii_tag: <DB>.<SCHEMA>.<TAG>
@@ -59,10 +60,21 @@ governance:                               # setup asks only for what exists alre
   #   row_access_policy: <DB>.<SCHEMA>.<POLICY>
   #   contact_schema: <DB>.<SCHEMA>
 
-# lake:                                   # optional: a hydrated lake to compare with (section 02 part D); setup adds it when found
+# lake:                                   # optional: the hydrated lake the user names at setup (section 02 part D); none: leave out
 #   database: <LAKE_DATABASE>               # read-only, like the estate
+#   schemas: [<SCHEMA>, ...]                # optional: only these schemas hold the hydrated feeds
 #   loaded_by: <e.g. AWS Glue>              # who loads it: named on the register
 #   match_threshold: 0.8                    # MinHash similarity for a column MATCH
 #   low_cardinality: 20                     # columns with fewer distinct values are compared on keys, not fingerprints
+#   sample:                                 # compare --scope sample (the default): three business dates and a key slice
+#     months_back: 6                        #   the third date: the month-end this many months before the latest
+#     key_percent: 5                        #   share of keys compared, by hash of the key (same on both sides)
+#     min_keys: 2000                        #   tables with fewer keys are compared on every key
 
-# profile: written by sub-skills/aimv-estate DISCOVER (format: sub-skills/aimv-estate/assets/estate_profile_template.yaml)
+# target_model:                           # optional: the target logical data model the user names at setup; none: leave out
+#   source: <path .csv|.xlsx|.yaml, or DB.SCHEMA.TABLE>   # columns as assets/target_ldm_template.csv
+#   name: <model name>                    # with version, the key of its rows in RUN.TARGET_LDM
+#   version: <e.g. 2.1>                   # a new version is loaded beside the old one
+#   owner: <team or person>               # decides changes to the target model raised at the design gate
+
+# profile: written by sub-skills/aimv-estate CONFIRM from the objects the user names (format: sub-skills/aimv-estate/assets/estate_profile_template.yaml)

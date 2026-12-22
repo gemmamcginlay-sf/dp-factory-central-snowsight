@@ -1,8 +1,15 @@
-# DISCOVER: build the estate profile
+# CONFIRM: build the estate profile from what the user gives
 
 Run from `/dp-factory-central setup` (`sections/setup.md`, step 2). Narrate each step: what you look for, how, and the result. The profile goes into the `profile:` block of `framework/estate.yaml`, in the format of `assets/estate_profile_template.yaml`.
 
-## 1. Find each role with `snowflake-object-discovery`
+## 1. Start from what the user gave
+
+Setup screen 2 gives the estate database, its consumer and landing schemas, and each AIM-V record by name (or "none", or "not known"). Write each given name into its role and go straight to step 2. Record `found_by: user`.
+
+- **"none"**: the estate keeps no such record. Write the role as `null` with that reason; the sections use the fallback in `references/reading.md`.
+- **"not known"**: only then search for it, as below, and confirm the result in step 2.
+
+### Only when a role is not known
 
 **First check the agent can see the estate.** The agent runs on the chat session's connection. If that account differs from the factory connection's (`select current_account()` on both), the agent cannot see the estate: skip it, say so in one line, and find each role by its column shape on the factory connection ("Without the agent" below), with confidence `medium`.
 
@@ -48,7 +55,7 @@ BTEQ scripts often live outside Snowflake, for example in a repo. If discovery f
 
 ## 2. Confirm each object under the factory connection
 
-Discovery ran on the session's connection, so confirm everything again on the run spec's connection: `snow sql -c <connection>`, one statement at a time.
+Every role, given or found, is confirmed on the run spec's connection: `snow sql -c <connection>`, one statement at a time.
 
 Run four checks for each object:
 
@@ -58,7 +65,7 @@ Run four checks for each object:
    where table_schema = '<schema>' and table_name = '<table>' order by ordinal_position
    ```
    Map each column to the role's meanings in the template. If a meaning has no column, write `null`; never invent one.
-2. **Readable by the factory role:** `select count(*) from <object>`. A failure is a grant gap, and it goes to the gate.
+2. **Readable by the factory role:** `select 1 from <object> limit 0`. It checks the privilege without scanning the table or evaluating a view. A failure is a grant gap, and it goes to the gate.
 3. **Status and type values** (aggregates only):
    - clock: `select <status>, count(*), min(<business_date>), max(<business_date>) from <clock> group by 1`;
    - job log: `select <status>, count(*) from <job_log> group by 1`;
@@ -69,17 +76,27 @@ Run four checks for each object:
 
 ## 3. Find the batch identity in history
 
-The virtualisation layer runs the batch as a service user, statement by statement. Find it from history, at or after the baseline:
+The virtualisation layer runs the batch as a service user, statement by statement. Find it from access history, at or after the baseline: the users that **wrote** estate objects, grouped by user (the history extracts do not exist yet at setup; this is the one direct history query setup runs):
+
+```sql
+select a.user_name, count(distinct a.query_id) statements, count(distinct o.value:"objectName"::string) objects_written,
+       min(a.query_start_time), max(a.query_start_time)
+from snowflake.account_usage.access_history a
+, lateral flatten(a.objects_modified) o
+where a.query_start_time >= '<legacy.history_baseline>'
+  and o.value:"objectName"::string ilike '<legacy.database>.%'
+group by 1 order by 2 desc limit 10
+```
+
+Then, for the top users only, the warehouse and tag format from query history:
 
 ```sql
 select user_name, warehouse_name, count(*) statements,
-       count_if(query_tag <> '') tagged, any_value(left(query_tag, 80)) sample_tag,
-       min(start_time), max(start_time)
+       count_if(query_tag <> '') tagged, any_value(left(query_tag, 80)) sample_tag
 from snowflake.account_usage.query_history
 where start_time >= '<legacy.history_baseline>'
-  and database_name = '<legacy.database>'
-  and query_type in ('INSERT', 'DELETE', 'UPDATE', 'MERGE', 'CREATE_TABLE_AS_SELECT')
-group by 1, 2 order by 3 desc limit 10
+  and user_name in (<top users above>)
+group by 1, 2 order by 3 desc
 ```
 
 - **The batch identity** writes to the estate on a schedule, with tagged sessions. It is not a consumer and not the factory.
@@ -89,11 +106,12 @@ group by 1, 2 order by 3 desc limit 10
   select q.user_name, q.warehouse_name, count(*) n
   from <statement_log> l
   join snowflake.account_usage.query_history q on q.query_id = l.<query_id>
+  where q.start_time >= '<legacy.history_baseline>'
   group by 1, 2
   ```
 - The session schema: `show schemas in database <legacy.database>`. Look for a schema whose comment or name says session, volatile or temporary. Note that it is normally empty between batches.
 
-Account usage views lag by up to 45 minutes. If the latest batch is missing, say so rather than calling it absent.
+Account usage views lag (`references/snowflake_gotchas.md`, "ACCOUNT_USAGE latency"). State the cut-off used; if the latest batch is missing, say so rather than calling it absent.
 
 ## 4. Count the translation traits
 
@@ -136,4 +154,4 @@ Fill `discovered.checks` with one row per role: `found_by`, the check, the resul
 - write the block into `framework/estate.yaml` under `profile:`;
 - run `validate_framework.py framework --live`; it now checks every object and column in the profile.
 
-**Rediscovery** (a new estate, or a role that no longer validates) repeats this file; a product run in progress goes back to gate 01.
+**Rediscovery** (a new estate, or a role that no longer validates) repeats this file; a product run in progress goes back to the design gate.

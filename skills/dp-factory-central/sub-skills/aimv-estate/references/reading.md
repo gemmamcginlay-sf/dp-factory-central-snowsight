@@ -4,6 +4,57 @@ Every recipe uses the profile's **roles and column meanings**. Substitute `<orig
 
 Apply the run spec's history rules to every query: `>= legacy.history_baseline`, exclude `legacy.usage_exclude_roles`, and stay inside `database`.
 
+**History is read once per run.** Recipes 2, 3, 6, 9, 10, 11, 12, 17 and 19, the setup consumers step, the section 01 ranking and consumers, the section 02 usage and report shapes, and `e15` read `<loc.run>.AH_EXTRACT` and `<loc.run>.QH_EXTRACT` (recipe 0), never `SNOWFLAKE.ACCOUNT_USAGE.ACCESS_HISTORY` or `QUERY_HISTORY` directly. The extracts already hold only history since the baseline; the recipes keep their own time filter so the same SQL is correct if run on the account views. Every history step states the cut-off it used (`max(extracted_at)` minus the latency in `references/snowflake_gotchas.md`, "ACCOUNT_USAGE latency").
+
+## 0. History extracts (setup and section 01)
+
+Created once the `run` location is confirmed (setup step 4: `QH_EXTRACT` with the batch identity only) and checked at section 01 step 3, before any other history query, which adds the scoped views to `QH_EXTRACT`. Refreshed only when `legacy.history_baseline` moves, or when the scope adds a view `QH_EXTRACT` does not cover:
+
+```sql
+select max(extract_baseline) = '<history_baseline>'::timestamp_ltz same_baseline, max(extracted_at) extracted_at
+from <loc.run>.AH_EXTRACT;
+```
+
+Access history for the estate database, one row per query and object touched:
+
+```sql
+create or replace transient table <loc.run>.AH_EXTRACT as
+with a as (
+  select a.*, q.role_name, q.warehouse_name
+  from snowflake.account_usage.access_history a
+  join snowflake.account_usage.query_history q
+    on q.query_id = a.query_id and q.start_time >= '<history_baseline>'
+  where a.query_start_time >= '<history_baseline>'),
+k as (
+  select query_id, query_start_time, user_name, role_name, warehouse_name, 'direct' access_kind, direct_objects_accessed objs from a
+  union all select query_id, query_start_time, user_name, role_name, warehouse_name, 'base', base_objects_accessed from a
+  union all select query_id, query_start_time, user_name, role_name, warehouse_name, 'modified', objects_modified from a)
+select k.query_id, k.query_start_time, k.user_name, k.role_name, k.warehouse_name, k.access_kind,
+       o.value:"objectName"::string object_name, o.value:"objectDomain"::string object_domain,
+       o.value:"columns" columns,
+       '<history_baseline>'::timestamp_ltz extract_baseline, current_timestamp() extracted_at
+from k
+, lateral flatten(k.objs) o
+where o.value:"objectName"::string ilike '<legacy.database>.%';
+```
+
+Query history for the batch identity and for consumer queries on the scoped views:
+
+```sql
+create or replace transient table <loc.run>.QH_EXTRACT as
+select query_id, start_time, user_name, role_name, warehouse_name, warehouse_size, query_type, query_tag,
+       query_text, query_parameterized_hash, rows_produced, rows_inserted, rows_deleted, error_code,
+       total_elapsed_time, bytes_scanned,
+       '<history_baseline>'::timestamp_ltz extract_baseline, current_timestamp() extracted_at
+from snowflake.account_usage.query_history
+where start_time >= '<history_baseline>'
+  and (user_name in (<batch_identity.service_users>)
+       or query_id in (select query_id from <loc.run>.AH_EXTRACT
+                       where access_kind = 'direct' and object_name in (<scoped views, fully qualified>)));
+```
+
+Save the row counts and `extracted_at` of both tables to `ANALYSIS_RESULTS` (`history_extract`); cards cite them. Both are transient and hold no estate data values, only query metadata and text.
+
 ## Source order
 
 The estate already runs on Snowflake, so read what runs before what was written:
@@ -41,15 +92,17 @@ from <original_sql.object>
 where <database> = '<TD database>' and <object> = '<object>'
 ```
 
-With `generated_sql_source: query_history`, take the latest statement the batch identity ran against the object:
+With `generated_sql_source: query_history`, take the latest statement the batch identity ran that wrote the object, by query id from access history (a text match on the name also hits audience copies):
 
 ```sql
-select query_text, start_time
-from snowflake.account_usage.query_history
-where user_name in (<batch_identity.service_users>)
-  and start_time >= '<history_baseline>'
-  and query_text ilike '%<db>.<schema>.<object>%'
-order by start_time desc limit 1
+select q.query_text, q.start_time
+from <loc.run>.AH_EXTRACT a
+join <loc.run>.QH_EXTRACT q on q.query_id = a.query_id
+where a.access_kind = 'modified'
+  and a.object_name = '<db>.<schema>.<object>'
+  and a.user_name in (<batch_identity.service_users>)
+  and a.query_start_time >= '<history_baseline>'
+order by q.start_time desc limit 1
 ```
 
 Rules are read from the generated SQL: it is what runs. Look at the Teradata text only where the source order above says to, and say which one a rule came from.
@@ -67,8 +120,9 @@ This is the batch as executed: the order of statements, rows affected by each, a
 
 ```sql
 select start_time, query_text, rows_produced, rows_inserted, rows_deleted, error_code
-from snowflake.account_usage.query_history
+from <loc.run>.QH_EXTRACT
 where user_name in (<batch_identity.service_users>)
+  and start_time >= '<history_baseline>'
   and regexp_substr(query_tag, '<job key>=([^;]+)', 1, 1, 'e') = '<JOB>'
   and regexp_substr(query_tag, '<business date key>=([^;]+)', 1, 1, 'e') = '<date>'
 order by start_time
@@ -122,15 +176,16 @@ Look up the Snowflake error codes. Typical virtualised-batch failures and what t
 Join the statement log's query ids to Snowflake's access history, so each legacy job step is linked to the tables it **wrote** and **read**:
 
 ```sql
-select l.<job>, l.<step>, w.value:"objectName"::string written_object, count(*) n
+select l.<job>, l.<step>, a.object_name written_object, count(*) n
 from <statement_log.object> l
-join snowflake.account_usage.access_history a on a.query_id = l.<query_id>
-, lateral flatten(a.objects_modified) w
+join <loc.run>.AH_EXTRACT a on a.query_id = l.<query_id>
 where l.<business_date> = '<date>'
+  and a.access_kind = 'modified'
+  and a.query_start_time >= '<history_baseline>'
 group by 1, 2, 3 order by 1, 2
 ```
 
-Use `base_objects_accessed` for what each step **read**. Together, these rebuild the batch's internal lineage (landing → work tables → marts) from what actually ran, not from parsing scripts. Combine with `GET_LINEAGE` (the `lineage` skill) for the views. Without a statement log, filter `access_history` on the batch service user and the query tag instead.
+Use `access_kind = 'base'` for what each step **read**. Together, these rebuild the batch's internal lineage (landing → work tables → marts) from what actually ran, not from parsing scripts. Combine with `GET_LINEAGE` (the `lineage` skill) for the views. Without a statement log, filter `AH_EXTRACT` on the batch service user, joined to `QH_EXTRACT` for the query tag.
 
 ## 7. Translation traits: hidden Teradata semantics (section 02)
 
@@ -166,8 +221,9 @@ select l.<job>, count(*) statements,
        round(sum(q.bytes_scanned) / power(1024, 3), 2) gb_scanned,
        any_value(q.warehouse_name) warehouse, any_value(q.warehouse_size) size
 from <statement_log.object> l
-join snowflake.account_usage.query_history q on q.query_id = l.<query_id>
+join <loc.run>.QH_EXTRACT q on q.query_id = l.<query_id>
 where l.<business_date> = '<date>'
+  and q.start_time >= '<history_baseline>'
 group by 1 order by elapsed_s desc
 ```
 
@@ -178,13 +234,12 @@ This is the legacy baseline the new product is compared with in section 06, and 
 Which columns consumers actually read, from access history, excluding the batch identity, the factory and `legacy.usage_exclude_roles`:
 
 ```sql
-select o.value:"objectName"::string view_name, c.value:"columnName"::string column_name,
+select a.object_name view_name, c.value:"columnName"::string column_name,
        count(distinct a.query_id) queries, count(distinct a.user_name) users, max(a.query_start_time) last_read
-from snowflake.account_usage.access_history a
-, lateral flatten(a.direct_objects_accessed) o
-, lateral flatten(o.value:"columns") c
-where a.query_start_time >= '<history_baseline>'
-  and o.value:"objectName"::string ilike '<legacy.database>.%'
+from <loc.run>.AH_EXTRACT a
+, lateral flatten(a.columns) c
+where a.access_kind = 'direct'
+  and a.query_start_time >= '<history_baseline>'
   and a.user_name not in (<batch_identity.service_users>, <excluded users>)
 group by 1, 2 order by 1, 3 desc
 ```
@@ -193,17 +248,28 @@ A column no consumer reads is a candidate to retire in the mapping (section 02),
 
 ## 11. Report query patterns (sections 02 and 05)
 
-How consumers query each view: the filters, groupings, joins and aggregates, counted. Never show literal values from the query text.
+How consumers query each view: the filters, groupings, joins and aggregates, counted. Never show literal values from the query text. The queries that read the view come from access history by query id, not from a text match on its name:
 
 ```sql
-select query_parameterized_hash, count(*) runs, count(distinct user_name) users,
-       any_value(left(regexp_replace(query_text, '''[^'']*''', '?'), 400)) query_shape
-from snowflake.account_usage.query_history
-where start_time >= '<history_baseline>'
-  and warehouse_name = '<legacy.consumer_warehouse>'
-  and query_text ilike '%<db>.<schema>.<view>%'
-  and user_name not in (<batch_identity.service_users>, <excluded users>)
+select q.query_parameterized_hash, count(*) runs, count(distinct q.user_name) users,
+       any_value(left(regexp_replace(q.query_text, '''[^'']*''', '?'), 400)) query_shape
+from <loc.run>.QH_EXTRACT q
+where q.start_time >= '<history_baseline>'
+  and q.warehouse_name = '<legacy.consumer_warehouse>'
+  and q.query_id in (select query_id from <loc.run>.AH_EXTRACT
+                     where access_kind = 'direct' and object_name = '<db>.<schema>.<view>')
+  and q.user_name not in (<batch_identity.service_users>, <excluded users>)
 group by 1 order by 2 desc limit 20
+```
+
+**Report parameters** (the `?` in each shape), extracted in SQL and saved to `ANALYSIS_RESULTS` as `report_params_<view>`: the distinct literal sets per shape, with how often each ran. Section 04 replays read them from there. Not for literals on classified columns: count them only.
+
+```sql
+select q.query_parameterized_hash, regexp_substr_all(q.query_text, '''[^'']*''') literals, count(*) runs,
+       max(q.start_time) last_run
+from <loc.run>.QH_EXTRACT q
+where q.query_parameterized_hash in (<the shapes above>)
+group by 1, 2 order by 1, 3 desc
 ```
 
 Read each shape for: the columns in `where` (filters), `group by` (dimensions), aggregated columns (measures), and joins to other views. These set the BDP grain (section 02), and seed the semantic view's dimensions and metrics and the agent's test questions (section 05).
@@ -220,7 +286,7 @@ where last_load_time >= '<history_baseline>' and schema_name in (<landing schema
 group by 1 order by 1
 ```
 
-With `load_history: null`, use the job log's first load step per business date, or the first insert into each landing table in access history (`objects_modified`). The spread of arrival times sets the source freshness thresholds (`warn_after`, `error_after`).
+With `load_history: null`, use the job log's first load step per business date, or the first insert into each landing table in `AH_EXTRACT` (`access_kind = 'modified'`). The spread of arrival times sets the source freshness thresholds (`warn_after`, `error_after`).
 
 ## 13. Volumes and growth (sections 02 and 04)
 
@@ -247,18 +313,23 @@ where referencing_database = '<legacy.database>'
 
 Combine with `GET_LINEAGE` and recipe 6. Object dependencies show what a view is built on even when access history has nothing for it.
 
-## 15. Executable legacy baseline (section 04)
+## 15. Legacy baseline: each scoped view evaluated once per parity date (sections 02 and 04)
 
-When a legacy view is time-variant (its result changes with the clock) or its tables are overwritten daily, compare against the generated SQL itself, run for the business date. Run it read-only on the estate, as the factory role, and keep the result in the factory database.
-
-The stored generated text is usually the whole `CREATE VIEW ... AS <query>` statement, with schema-qualified names and no database. Take the query after `AS`, set the session's database to `legacy.database` (or qualify the names), and check it with `explain using text <query>` before running it:
+Every comparison with legacy (the dbt legacy parity tests, the consumer replays, `dbt-verify` reconciliation, the data diff, `e01`, `e02` and the design gate `e11` legacy side) reads one table, `<loc.run>.LEGACY_BASELINE`, not the legacy views. Each scoped view is evaluated once per parity date (section 04, "Parity dates"), read-only on the estate, as the factory role:
 
 ```sql
-create or replace transient table <factory.database>.RUN.LEGACY_BASELINE_<view>_<yyyymmdd> as
-<query from the view's generated SQL, with the business date fixed to '<date>'>
+create transient table if not exists <loc.run>.LEGACY_BASELINE (
+  run_id varchar, view_name varchar, parity_date date, row_data variant, query_id varchar, captured_at timestamp_ltz);
+delete from <loc.run>.LEGACY_BASELINE where run_id = $RUN_ID and view_name = '<db>.<schema>.<view>' and parity_date = '<date>';
+select * from <db>.<schema>.<view> where <business date column> = '<date>';
+insert into <loc.run>.LEGACY_BASELINE
+select $RUN_ID, '<db>.<schema>.<view>', '<date>', object_construct_keep_null(*), last_query_id(-1), current_timestamp()
+from table(result_scan(last_query_id(-1)));
 ```
 
-Record the SQL used in the parity record. This writes only to the factory database, never to the estate. Drop the baseline tables when the run is signed off.
+When a view is time-variant (its result changes with the clock) or its tables are overwritten daily, run its generated SQL for the date instead of the view. The stored generated text is usually the whole `CREATE VIEW ... AS <query>` statement, with schema-qualified names and no database: take the query after `AS`, set the session's database to `legacy.database` (or qualify the names), check it with `explain using text <query>`, then run it with the business date fixed to `'<date>'` in place of the `select` above. Record which was used (view or generated SQL) in the parity ledger.
+
+Tests and replays read it back typed: `select row_data:<COLUMN>::<type> <column>, ... from <loc.run>.LEGACY_BASELINE where run_id = '<run>' and view_name = '<view>' and parity_date = '<date>'` (the `legacy` dbt source points at a view the factory creates over this, one per scoped view). Re-capture a date only when the estate re-delivers it. This writes only to the factory database, never to the estate. Drop the run's rows when the run is signed off.
 
 ## Meaning, not just counts (recipes 16 to 20)
 
@@ -282,7 +353,7 @@ where object_database = '<legacy.database>' and deleted is null;
 
 - A Teradata **UNIQUE PRIMARY INDEX** is a declared key; a non-unique PRIMARY INDEX is the distribution column, often the entity key but not proof of grain: test it (`count(*)` vs `count(distinct)`).
 - Teradata `TITLE`, `FORMAT` and `COMMENT` clauses in the original DDL are business labels: use them as column descriptions.
-- Classification results (section 02, or `SYSTEM$CLASSIFY` in framework mode on a sample of tables) give semantic categories (name, email, account number, national id): they identify **party** and **account** entities.
+- Classification results (`SNOWFLAKE.ACCOUNT_USAGE.DATA_CLASSIFICATION_LATEST` first; `SYSTEM$CLASSIFY_SCHEMA` on a landing schema with no current result; section 00 step 3 and section 02 step 3) give semantic categories (name, email, account number, national id): they identify **party** and **account** entities.
 
 ## 17. Join graph: how entities relate (sections 00 and 02)
 
@@ -306,20 +377,16 @@ The relationships the estate actually uses, from three sources, strongest first:
 3. **Co-access**: tables read together in the same query, which also catches joins hidden in views:
 
 ```sql
-select least(t1, t2) table_a, greatest(t1, t2) table_b, count(*) queries
-from (
-  select a.query_id, b1.value:"objectName"::string t1, b2.value:"objectName"::string t2
-  from snowflake.account_usage.access_history a
-  , lateral flatten(a.base_objects_accessed) b1
-  , lateral flatten(a.base_objects_accessed) b2
-  where a.query_start_time >= '<history_baseline>'
-    and b1.value:"objectName"::string ilike '<legacy.database>.%'
-    and b2.value:"objectName"::string ilike '<legacy.database>.%'
-    and b1.value:"objectName"::string < b2.value:"objectName"::string)
+select b1.object_name table_a, b2.object_name table_b, count(distinct b1.query_id) queries
+from <loc.run>.AH_EXTRACT b1
+join <loc.run>.AH_EXTRACT b2
+  on b2.query_id = b1.query_id and b2.access_kind = 'base' and b1.object_name < b2.object_name
+where b1.access_kind = 'base'
+  and b1.query_start_time >= '<history_baseline>'
 group by 1, 2 order by 3 desc
 ```
 
-The result is an entity-relationship graph: tables are nodes, join columns are edges, query counts are weights. A table many others join to on the same key is a **dimension candidate**; a table that joins to several dimensions at a business-date grain is a **fact candidate**. Draw it as a mermaid diagram on the gate card.
+The result is an entity-relationship graph: tables are nodes, join columns are edges, query counts are weights. A table many others join to on the same key is a **dimension candidate**; a table that joins to several dimensions at a business-date grain is a **fact candidate**. Draw it as a mermaid `erDiagram` in `analysis/estate_model.md` (one entity per table, its join columns as attributes, a line per join with its query count); the gate card links it.
 
 ## 18. Key overlap: the same entity across sources (sections 00 and 02)
 
@@ -340,13 +407,14 @@ from <table_a> a left join (select distinct <key_b> from <table_b>) b on b.<key_
 Access history records which source columns each written column came from, for every statement the batch ran:
 
 ```sql
-select o.value:"objectName"::string target_table, c.value:"columnName"::string target_column,
+select a.object_name target_table, c.value:"columnName"::string target_column,
        s.value:"objectName"::string source_table, s.value:"columnName"::string source_column, count(*) writes
-from snowflake.account_usage.access_history a
-, lateral flatten(a.objects_modified) o
-, lateral flatten(o.value:"columns") c
+from <loc.run>.AH_EXTRACT a
+, lateral flatten(a.columns) c
 , lateral flatten(c.value:"directSources") s
-where a.user_name in (<batch_identity.service_users>) and o.value:"objectName"::string ilike '<legacy.database>.%'
+where a.access_kind = 'modified'
+  and a.user_name in (<batch_identity.service_users>)
+  and a.query_start_time >= '<history_baseline>'
 group by 1, 2, 3, 4 order by 1, 2
 ```
 
@@ -378,8 +446,11 @@ with v as (
   select <schema> s, regexp_replace(regexp_replace(<generated_text>, '"TAB[0-9]+"', '"T"'), '"__COL[0-9]+_[0-9]+"', '"C"') sql_norm
   from <original_sql.object>
   where <database> = '<TD database>' and <object> = '<view>')
-select a.s, b.s, a.sql_norm = b.sql_norm identical, editdistance(a.sql_norm, b.sql_norm) chars_different
+select a.s, b.s, sha2(a.sql_norm) = sha2(b.sql_norm) identical,
+       iff(identical, 0, editdistance(a.sql_norm, b.sql_norm, 2000)) chars_different
 from v a join v b on a.s < b.s
 ```
 
-Where they differ, read both for the difference (a `WHERE` on the audience column is row access; a different `CASE` or `COALESCE` is a diverged rule, decided at gate 02). Then measure it on the data: rows per audience value, and rows where the copies disagree on the shared columns.
+The hash settles identical copies without a character compare; `editdistance` runs only on copies that differ, capped at 2000 (a result of 2000 means "at least 2000": read both texts).
+
+Where they differ, read both for the difference (a `WHERE` on the audience column is row access; a different `CASE` or `COALESCE` is a diverged rule, decided at the design gate). Then measure it on the data: rows per audience value, and rows where the copies disagree on the shared columns.

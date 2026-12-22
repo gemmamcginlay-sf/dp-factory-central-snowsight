@@ -1,5 +1,5 @@
 # Estate profile: the `profile:` block of framework/estate.yaml (indent everything below under `profile:`). Built by
-# sub-skills/aimv-estate (DISCOVER) during /dp-factory-central setup and confirmed there,
+# sub-skills/aimv-estate (CONFIRM, from the names the user gives) during /dp-factory-central setup and confirmed there,
 # read by every later section. Object and column names here are the only place estate-specific names live.
 profile_version: 1
 estate: <ESTATE NAME>

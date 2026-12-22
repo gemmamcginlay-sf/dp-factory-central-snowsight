@@ -53,7 +53,7 @@ Cortex Code writes the SQL itself. These are the traps that cost a failed attemp
 | Command runner | Chained commands (`cd x && a && b`) may be simplified or partly dropped by the runner | One command per call, absolute paths, no `cd` |
 | Command runner | A file write and the command that reads it, sent in parallel, can run in the wrong order | Write the file first; run the command in the next call |
 | Snowflake CLI | `snow sql --format json` returns a flat list for one statement, but a list of lists for several | One statement per call when parsing JSON; or handle both shapes |
-| Snowflake CLI | Default table output wraps wide text columns into very tall tables | Select fewer columns, `left(col, 80)`, or `--format json` / `--format csv` |
+| Snowflake CLI | Default table output wraps wide text columns into very tall tables | Select fewer columns or `left(col, 80)`; for the full result, query the saved result table (`RUN.ANALYSIS_RESULTS`, `RUN.LAKE_RESULTS`), never a CSV |
 | Usage | The consumer warehouse also carries admin and operator queries (ACCOUNTADMIN, factory, your own user), which inflate consumer counts | Filter with `legacy.usage_exclude_roles` and exclude `current_user()` |
 | History | Query and access history outlive the objects: after a rebuild or rename, old history shows consumers of schemas that no longer exist, plus old batch failures | Filter every history query on `start_time >= legacy.history_baseline` |
 | History | Query tags in this estate are `app=..;report=..;bd=..` (`legacy.query_tag_format`), not JSON | `regexp_substr(query_tag, 'app=([^;]+)', 1, 1, 'e')` |
@@ -73,7 +73,7 @@ Cortex Code writes the SQL itself. These are the traps that cost a failed attemp
 | SQL | There is no `COUNT_DISTINCT_IF` | `count(distinct iff(<cond>, x, null))` |
 | SQL | `lateral flatten` before a `join` fails with "invalid identifier" | `from a join b on ... , lateral flatten(a.col) f` |
 | SQL | `LIKE` with `\_` escapes in a `.sql` file run by the CLI is fragile | `startswith(col, 'X_')` or `regexp_like` |
-| History | `ACCOUNT_USAGE` access and query history lag up to about 45 minutes | Don't conclude "no reads" from the last hour |
+| History | `ACCOUNT_USAGE` views lag (table below) | Don't conclude "no reads" or "no batch" from the latest hours; state the cut-off used |
 | Keys | A key-coverage test on the join the column names suggest can be wrong (e.g. LMS customers are looked up under CBA in the xref) | Read the batch's join first (recipe 3), then test that join |
 | Run record | A record comment ("X does not exist") can be out of date | Trust only `validate_framework.py --live`; change the run record or framework only from a gate decision, with `run_state.py set` (logged in `record_changes.md`) |
 | Workspace | Workspace guidance (e.g. AGENTS.md "use warehouse X") targets the session's own connection | Inside a dp-factory run, the run record's connection and warehouses win (SKILL.md, "Precedence") |
@@ -82,3 +82,15 @@ Cortex Code writes the SQL itself. These are the traps that cost a failed attemp
 | DDL | `alter table ... add column if not exists c varchar default x` fails with "ambiguous column" when c already exists | Add the column without DEFAULT, then backfill with an update |
 | DDL | `alter schema <db>.<s> rename to <new>` (unqualified target) moves the schema into the session's **current database** | Always qualify the target: `rename to <db>.<new>` |
 | Python connector | `executemany` cannot do `INSERT ... SELECT parse_json(%s)` | Stage into a temp table, then `INSERT ... SELECT parse_json(col)` |
+
+## ACCOUNT_USAGE latency
+
+| View | Latency | Used by |
+|---|---|---|
+| `ACCESS_HISTORY` | about 45 minutes (up to 3 hours) | `AH_EXTRACT`, setup batch identity and consumers |
+| `QUERY_HISTORY` | about 45 minutes | `QH_EXTRACT`, setup batch identity |
+| `OBJECT_DEPENDENCIES` | up to 3 hours | recipe 14 |
+| `QUERY_ATTRIBUTION_HISTORY` | up to 8 hours; very short queries are not listed | section 06 cost |
+| `DATA_CLASSIFICATION_LATEST` | updated after each classification run, not live | section 00 and 02 classification |
+
+Every step that reads one of these states the cut-off it used: the extract's `extracted_at` (or the query time) minus the latency, e.g. "history to 2026-12-21 09:15 UTC". A batch or a read after the cut-off is "not yet visible", never "absent". For the factory's own builds, `information_schema.query_history_by_warehouse` has no lag (latest 10,000 queries, 7 days).

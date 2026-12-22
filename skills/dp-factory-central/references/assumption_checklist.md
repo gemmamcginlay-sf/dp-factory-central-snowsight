@@ -1,6 +1,8 @@
 # Assumption checklist: what to test on the data, and the rule each test becomes
 
-The agent writes and runs the queries; this list is the domain judgement. Test each assumption with an aggregate query and record the query, the result and a status (CONFIRMED / REFUTED / PARTIAL) in `<RUN>/analysis/assumptions.md`. Then write the rule in `<RUN>/analysis/dq_rules.yaml` (section 02, part B): a confirmed assumption is a rule that keeps it true; a refuted one is a rule that proves its design response.
+The agent writes and runs the queries; this list is the domain judgement. **One query per table** tests every assumption on that table and returns one row per assumption: `A` (the id), `ASSUMPTION`, `EXPECTED`, `OBSERVED` and `STATUS` (CONFIRMED / REFUTED / PARTIAL, computed in the query, e.g. `iff(observed = expected, 'CONFIRMED', iff(observed <= <tolerance>, 'PARTIAL', 'REFUTED'))`). Save it as `assumptions_<table>` and record each row as an `assumption` conclusion with `rule_sql` = the status expression and `decided_by: sql` (`references/evidence.md`, "Conclusions"). `<RUN>/analysis/assumptions.md` cites the rows (`{{R:assumptions_<table>.STATUS|A=A1}}`); no status or number is typed. Then write the rule in `<RUN>/analysis/dq_rules.yaml` (section 02, part B): a confirmed assumption is a rule that keeps it true; a refuted one is a rule that proves its design response.
+
+Test on the business-date range the product builds (`scope.max_business_dates`, else every closed date it will build). Use full history only for an assumption about history itself (2: SCD2 overlaps, 10: backdated amendments, 12: retire candidates), and say which range each row used.
 
 | # | Assumption | If refuted, the design... | Rule it becomes (`check`) |
 |---|---|---|---|

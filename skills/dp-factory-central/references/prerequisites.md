@@ -90,7 +90,7 @@ files, which show the defaults.
 
 - **Schema ownership.** If the factory role owns its schemas, it grants consumer roles `SELECT` on BDP, UC and semantic objects
   itself (section 05). In a managed-access schema owned by another role, only that owner can: section 05 writes those
-  grants to `<RUN>/governance/consumer_grants.sql` for the owner to run, and gate 05 lists them as open until they are run.
+  grants to `<RUN>/governance/consumer_grants.sql` for the owner to run, and the release gate lists them as open until they are run.
 - **dbt and existing schemas.** dbt creates a schema only when it does not exist; with every schema given, it creates none.
   The first build (section 03, `build --empty`) proves it.
 - **Names.** The platform team's naming convention wins; the skill only needs one schema per key.

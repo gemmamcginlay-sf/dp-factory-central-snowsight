@@ -25,15 +25,62 @@ Place each model by what it **does** and who must own it. Layers, owners, folder
 
 **Modelling style.** BDP is a star: facts at a declared grain with keys to dimensions (the domain BDP's own, or shared BDPs). Consumers that want one wide row get it from a use-case BDP or the semantic view, never by folding dimension attributes into the fact. Reports read BDP, UC or the semantic view, never FDP. State the style on the data model page.
 
+## Diagrams: table level, end to end
+
+Every diagram names **tables**, never only schemas or layers; layers and projects are the columns or boxes the tables
+sit in. The report draws them from the evidence, so the agent does not hand-draw what the data already says:
+
+| Diagram | Drawn from | Shows |
+|---|---|---|
+| How data flows today | `RUN.ESTATE_LINEAGE` (`e15`) | every landing feed, batch job, staging table, mart, consumer view and report, with every edge |
+| As designed | `RUN.DESIGN_LINEAGE` (`e13`) | every landing feed through FDP, central BDP, domain BDP and use-case BDP to the semantic view and reports |
+| End to end | both | today's path and the designed path between the same feeds and the same reports |
+| The model (ERD) | the dbt contracts, before the build `design/mapping.yaml` | every domain and use-case BDP table and the central BDPs they join, **with every attribute and its type**, PK and FK, and a line per relationship test |
+| Target vs built (ERD, with a target model) | `RUN.TARGET_LDM` beside the dbt contracts, with `ldm_conformance` | the target model next to the built model, entity by entity, each difference marked with its `ldm_conformance` status (MISSING, EXTRA, TYPE_DIFF, NAME_DIFF, DESC_MISSING). This is the intended drawing; the renderer may not draw it yet: until it does, the data model page gives the same as a table |
+| Model graph | dbt `ref()` | every model of the domain's folders and the central models upstream of it |
+
+A hand-drawn mermaid block in `data_model.md` or `source_to_target.md` is used only until the evidence exists, and is at
+table level too: one box per table, never a box standing for a schema or "the marts".
+
 ## The data model page (`<RUN>/analysis/data_model.md`)
 
-Written at gate 00 (proposed) and rewritten at gate 02 (refined from the data). The user reads it to see where every model comes from. Plain words, no ids without their meaning.
+Written at the conventions gate (proposed) and rewritten at the design gate (refined from the data). It shows where each model comes from; every id is given with its meaning.
 
 1. **Style, layers and folders, in five lines:** FDP per feed; shared BDPs for what more than one domain reads; star in the domain BDP; use-case BDPs for single use cases; facades for testing. All in the one project.
-2. **The model:** a mermaid `erDiagram` of the BDP facts and dimensions and the shared BDPs they join, with their keys; and a flowchart (sources → FDP → shared BDP → domain BDP → UC, semantic; facades drawn apart, as test support), with the owners' folders as subgraphs.
+2. **The model:** an `erDiagram` of every domain and use-case BDP table and the central BDPs they join, **with every attribute, its type, PK and FK**, and a line per join; and a table-level flowchart (each source table → its FDP model → central BDP → domain BDP → UC and semantic; facades drawn apart, as test support), with the owners' folders as subgraphs. Once the mapping or the models exist, the report draws both from them ("Diagrams: table level, end to end"); a hand-drawn block follows the same rules.
 3. **Model table:** `Model | Layer | Folder | Owner | Fact or dimension | Grain | Why this layer | Comes from (legacy)`. "Why this layer" says what the model does that puts it there ("unions three account sources" → shared BDP; "derives record type and limit" → BDP; "used only by report LQ05" → UC).
-4. **What changed since the last page** (gate 02 only): `Framework said | Data showed | So the model is`, one row per model added, removed, split, merged, moved between layers or re-grained, each citing its evidence in words ("4 overlapping history versions in the CBA account history").
-5. **How it was planned** (gate 02 only): for each BDP model, the mock from `dbt-snowflake-authoring` → `references/modelling.md` step 1 (grain sentence, key, two sample rows with made-up values, materialisation), and the gaps it exposed.
+4. **What changed since the last page** (design gate only): `Framework said | Data showed | So the model is`, one row per model added, removed, split, merged, moved between layers or re-grained, each citing its evidence in words ("4 overlapping history versions in the CBA account history").
+5. **How it was planned** (design gate only): for each BDP model, the mock from `dbt-snowflake-authoring` → `references/modelling.md` step 1 (grain sentence, key, two sample rows with made-up values, materialisation), and the gaps it exposed.
+
+## Target logical data model
+
+When the estate file names `target_model:` (setup loads it into `RUN.TARGET_LDM`; template
+`assets/target_ldm_template.csv`), the target model **overrides inference** for every entity and attribute it covers.
+The estate evidence still runs and tests it.
+
+| Decided by the target model | Still decided from the estate |
+|---|---|
+| which entities exist, their names and descriptions | which sources feed each entity, and how they are combined |
+| attribute names, types, descriptions, nullability | grain, history (SCD2 or snapshot) and incremental keys, tested on the data |
+| PK and FK (the bus matrix comes from the FK rows) | whether a key holds (duplicates, orphans), measured |
+| owner, domain, classification (seed tags and row access) | the classification Snowflake finds, which confirms or contradicts the seed |
+| synonyms (matching; semantic view synonyms) | the columns reports read, and their read counts |
+
+Placement, per model:
+- an entity more than one domain uses a central BDP in `models/bdp/shared/` (a shared model), owned by the central team;
+- an entity one domain uses: that domain's BDP;
+- a legacy column reports read with no target attribute (`ldm_unmodelled`), or a target attribute with no source
+  (`ldm_unsourced`): a design-gate decision: source it, change the target model (its owner decides), or retire it.
+
+The mapping is legacy column → target attribute → model column (`design/mapping.yaml`, `target:`). Model columns take
+the target attribute's name and type; contract YAML starts from `ldm.py contract` stubs, so contracts follow the target
+by construction. Without a target model, the model is derived from the estate as the rest of this file describes.
+
+**Departures are recorded, never silent.** A model that differs from the target (an entity split or merged, a column
+renamed, added, dropped or typed differently, a key the data does not support) is a conclusion with its reason and the
+result it rests on: a convention `D-n` at the conventions gate, a `DD-nn` at the design gate. At the proof gate
+`ldm.py conformance` (`e16`) measures the built model against the target; every row other than CONFORMS cites one of
+those conclusions. Departures are the list to send to the target model's owner.
 
 ## Drafting from evidence: what to look for
 

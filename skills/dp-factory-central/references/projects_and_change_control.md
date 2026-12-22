@@ -22,7 +22,7 @@ Every model reads with `ref()`. FDP reads the dbt sources (`landing`, or the lak
 ## The project
 
 - One per estate. Folder `<PKG>/<framework.central.run_dir>/dbt/` (default `runs/central/dbt/`), deployed as `framework.central.project_object`. A scoped or sandbox run may override the project object and folder in its run record (`target.central_project_object`, `target.central_run_dir`), so the real project is untouched.
-- Template `assets/dbt/project/`. Created by the first product run; **every later run extends it** (new FDP, shared BDP, domain BDP, UC, facade and semantic files). Never recreate it: show additions as a diff on gate 02 and gate 03.
+- Template `assets/dbt/project/`. Created by the first product run; **every later run extends it** (new FDP, shared BDP, domain BDP, UC, facade and semantic files). Never recreate it: show additions as a diff on the design and proof gates.
 - Schemas come from the run's locations (`references/prerequisites.md`): FDP and the audit schema are central; BDP, UC, FACADE and SEMANTIC are per domain (`{DOMAIN}`); shared BDPs go in the `bdp` location of domain `SHARED` (or `locations.bdp_shared`).
 - Sources: `landing` (read by FDP only), the lake (FDP only), `legacy` (the consumer views, parity only).
 - The template's `README.md` says how to add a domain, a use case or a promotion.
@@ -57,7 +57,7 @@ Ownership is by folder, recorded as a CODEOWNERS-style file in the project.
 | Shared BDP | central engineers | central lead; the steward for a shared definition; every reader's owner for a breaking change | project release | keys, relationships, reconciliation to FDP, contract, freshness | `ref` graph + access history + lineage |
 | Domain BDP | domain team | domain owner; every reader's owner for a breaking change | project release, as often as needed | grain, unit tests per rule, business expectations, contract | UC models, semantic view, reports (exposures), access history |
 | UC | use-case team | use-case owner | pull request, next project release | grain, report expectations | its report |
-| FACADE | migration team | domain owner | changes only with a parity finding | legacy parity, consumer replays | testing; any BI reader found in access history is flagged at gate 05. Removed when the legacy view is retired (no reads through AIM-V in a full reporting cycle) |
+| FACADE | migration team | domain owner | changes only with a parity finding | legacy parity, consumer replays | testing; any BI reader found in access history is flagged at the release gate. Removed when the legacy view is retired (no reads through AIM-V in a full reporting cycle) |
 | SEMANTIC | domain team | domain owner | project release | answers match direct queries per role | agents, analysts |
 
 Requests between owners:
@@ -78,11 +78,11 @@ The project runs as one dbt Project on Snowflake object. Cost per domain shows b
 
 | Gate | Project part | Domain part | Use-case part |
 |---|---|---|---|
-| 00 framework | central lead: layers, central block, shared BDPs | each domain owner: their product's boundary | — |
-| 02 design | central lead (+ steward for shared definitions): FDP and shared BDP added or changed, with impact lists | domain owner: domain BDP, semantic, the parity approach | each use-case owner: their UC models |
-| 03 build | central lead: the FDP and `bdp/shared/` diff | domain owner: the `bdp/<domain>/`, facade and semantic diff | — |
-| 04 parity | central lead: ledger entries owned by central | domain owner: the rest | — |
+| conventions (estate) | central lead: layers, project block, shared BDPs | each domain owner: their product's boundary | — |
+| design (stage 1; includes the scope) | central lead (+ steward for shared definitions): FDP and shared BDP added or changed, with impact lists | domain owner: domain BDP, semantic, the parity approach | each use-case owner: their UC models |
+| proof (stage 2: build and parity) | central lead: the FDP and `bdp/shared/` diff, ledger entries owned by central | domain owner: the `bdp/<domain>/`, facade and semantic diff, the rest of the ledger | — |
+| release (stage 3) | — | domain owner: governance, semantic view, agent, role proof | — |
 
-With a lake in the estate file, gate 02 has a **hydration part**, signed by the hydration team's lead: the product's readiness status, the blocking gaps and the change requests (`references/hydration_gap_analysis.md`). Switching an FDP model's source from the landing layer to the lake is a central change, signed in the project part of gates 02 and 04.
+With a lake in the estate file, the design gate has a **hydration part**, signed by the hydration team's lead: the product's readiness status, the blocking gaps and the change requests (`references/hydration_gap_analysis.md`). Switching an FDP model's source from the landing layer to the lake is a central change, signed in the project part of the design and proof gates.
 
 Record one approval per gate. Its note names each part and who answered it (`--note "project: <answer>; domain: <answer>; uc: <answer>; hydration: <answer>"`). A gate is approved only when every part on it is approved.

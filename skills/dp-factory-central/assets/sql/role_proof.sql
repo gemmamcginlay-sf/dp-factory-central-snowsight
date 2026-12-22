@@ -1,8 +1,10 @@
 -- dp-factory: what each role sees on the BDP table consumers read (section 05). One block per role; aggregates only.
--- Run as one file: snow sql -c <connection> -f <RUN>/governance/role_proof.sql --format csv
+-- Run as one file: snow sql -c <connection> -f <RUN>/governance/role_proof.sql. Its results go to RUN.ROLE_PROOF (evidence/e04).
 -- Copy this to <RUN>/governance/, replace <...>, and repeat the block for every consumer role (runspec governance.consumer_roles).
 -- `use secondary roles none` matters: the policies use IS_ROLE_IN_SESSION, which sees secondary roles.
 -- A role without a SELECT grant fails its block with "does not exist or not authorized": that is a result, not an error to fix.
+alter session set statement_timeout_in_seconds = <timeout seconds, e.g. 600>;
+alter session set query_tag = 'dpf:<run id>:05:role_proof.sql';
 
 use role <CONSUMER_ROLE>;
 use secondary roles none;

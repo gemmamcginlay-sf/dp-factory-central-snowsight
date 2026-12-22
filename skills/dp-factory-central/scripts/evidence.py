@@ -3,6 +3,21 @@
 
   load(rs, run, state)    the run's rows from Snowflake; falls back to <RUN>/evidence/snapshot.json with no connection
   proof_md(gate, ev)      the proof block for one gate card, as markdown (both renderers turn it into HTML)
+  fill_refs(md, ev)       replaces each result reference with the saved value and its query id (see RESULT REFERENCES)
+  untraced(md)            numbers typed into a results table instead of a reference: a gate refuses them
+
+RESULT REFERENCES: a number on a page is never typed; it is a reference to a saved result, filled when the page is drawn.
+  {{R:<result_id>.<COLUMN>}}            RUN.ANALYSIS_RESULTS, first row of the result
+  {{R:<result_id>.<COLUMN>#<n>}}        the n-th row (1 = first)
+  {{R:<result_id>.<COLUMN>|<KEY>=<v>}}  the row whose KEY column is v
+  {{R:<result_id>#rows}}                the number of rows the result has
+  {{R:<result_id>}}                     the whole result as a table (first 20 rows)
+  {{L:<source>/<kind>.<COLUMN>...}}     the same, on RUN.LAKE_RESULTS (the gap analysis), full scope before sample
+A filled value is followed by \x01<query id>\x03<result id>\x03<sql file>\x02 (lake: result id L-<source>-<kind>);
+the renderer turns it into a link to #res-<anchor>. Only the latest save of each result is read.
+
+  conclusions_md(ev)      RUN.CONCLUSIONS: each conclusion, its status and the results it rests on
+  evidence_queries_md(ev) RUN.EVIDENCE_QUERIES: every evidence query with its file and query id
   outcome_md(ev)          the report's first screen: outcome, the funnel, report readiness, open items
 
 Every number here is a column of an evidence table; nothing is typed. The snapshot records when it was read and the
@@ -16,10 +31,13 @@ import re
 
 from common import location
 
-TABLES = ("RUN_FACTS", "PARITY_BY_DATE", "RECON_FUNNEL", "REPEAT_RUNS", "ROLE_PROOF", "REPORT_MIGRATION",
+TABLES = ("ESTATE_LINEAGE", "RUN_FACTS", "PARITY_BY_DATE", "RECON_FUNNEL", "REPEAT_RUNS", "ROLE_PROOF", "REPORT_MIGRATION",
           "EXCEPTIONS", "CARRIED_ITEMS", "DECISION_IMPACT", "ESTATE_INVENTORY", "COLUMN_LINEAGE", "REPORT_TRACE",
-          "PRINCIPLE_CHECK", "DESIGN_LINEAGE", "LAKE_SOURCES", "LAKE_GAPS", "EVIDENCE_QUERIES")
-OPTIONAL = {"DECISION_IMPACT", "ESTATE_INVENTORY", "COLUMN_LINEAGE", "REPORT_TRACE", "PRINCIPLE_CHECK", "DESIGN_LINEAGE", "LAKE_SOURCES", "LAKE_GAPS"}   # older factories may not have them yet
+          "PRINCIPLE_CHECK", "DESIGN_LINEAGE", "LAKE_SOURCES", "LAKE_GAPS", "BUILD_OBJECTS", "ANALYSIS_RESULTS",
+          "EVIDENCE_QUERIES", "CONCLUSIONS")
+RESULT_ROWS = 200   # rows kept per saved result for references and the Results tab; the table keeps them all
+OPTIONAL = {"ESTATE_LINEAGE", "DECISION_IMPACT", "ESTATE_INVENTORY", "COLUMN_LINEAGE", "REPORT_TRACE", "PRINCIPLE_CHECK", "DESIGN_LINEAGE", "LAKE_SOURCES", "LAKE_GAPS",
+            "BUILD_OBJECTS", "ANALYSIS_RESULTS", "CONCLUSIONS"}   # older factories may not have them yet
 GATE_SECTION = {"scope": "01", "design": "02", "build": "03", "parity": "04", "serve_govern": "05"}
 
 
@@ -38,7 +56,54 @@ def _read_snapshot(snap):
     ev = json.loads(snap.read_text())
     if isinstance(ev, dict) and "SNAPSHOT" in ev and len(ev) == 1:   # the whole result row was saved
         ev = ev["SNAPSHOT"]
-    return {k: ([{c.lower(): v for c, v in row.items()} for row in rows] if isinstance(rows, list) else rows) for k, rows in ev.items()}
+        if isinstance(ev, str):   # the variant saved as its JSON text
+            ev = json.loads(ev)
+    if not isinstance(ev, dict):
+        return {}
+    low = lambda row: {c.lower(): v for c, v in row.items()} if isinstance(row, dict) else row
+    ev = {k: ([low(row) for row in rows] if isinstance(rows, list) else rows) for k, rows in ev.items()}
+    return _from_snapshot_rows(ev)
+
+
+def _from_snapshot_rows(ev):
+    """A snapshot saved from the SQL tool carries the raw saved rows (snapshot_sql): rebuild the per-result summary and
+    the rows behind references, as load() builds them with a connection."""
+    data = lambda r: json.loads(r["row_data"]) if isinstance(r.get("row_data"), str) else r.get("row_data")
+    latest = lambda raw, key: {key(r): (str(r.get("saved_at") or ""), str(r.get("query_id") or "")) for r in sorted(
+        raw, key=lambda r: (str(r.get("saved_at") or ""), str(r.get("query_id") or "")))}   # the last save of each key
+    raw = ev.pop("analysis_results_rows", None) or ev.pop("ANALYSIS_RESULTS_ROWS", None)
+    if raw is not None and "_RESULTS" not in ev:
+        raw = [r for r in raw if isinstance(r, dict)]
+        last = latest(raw, lambda r: r["result_id"])
+        res = {}
+        for r in raw:
+            if (str(r.get("saved_at") or ""), str(r.get("query_id") or "")) != last[r["result_id"]]:
+                continue   # an earlier save of a re-saved result
+            x = res.setdefault(r["result_id"], {"query_id": r.get("query_id"), "sql_file": r.get("sql_file"),
+                                                "purpose": r.get("purpose"), "section": r.get("section"), "rows": [], "n": 0})
+            x["rows"].append(data(r))
+            x["n"] = max(x["n"] + 1, int(r.get("n") or 0))   # the snapshot carries the true count; else the raw rows
+        ev["_RESULTS"] = res
+        ev["ANALYSIS_RESULTS"] = [{"result_id": k, "section": v["section"], "purpose": v["purpose"], "sql_file": v["sql_file"],
+                                   "result_rows": v["n"], "query_id": v["query_id"]} for k, v in sorted(res.items())]
+    raw = ev.pop("lake_results_rows", None) or ev.pop("LAKE_RESULTS_ROWS", None)
+    if raw is not None and "_LAKE" not in ev:
+        raw = [r for r in raw if isinstance(r, dict)]
+        last = latest(raw, lambda r: (r["source"], r["kind"], r.get("scope")))
+        lake = {}
+        best = {}
+        for r in raw:
+            k = f"{r['source']}/{r['kind']}"
+            best[k] = "full" if r.get("scope") == "full" or best.get(k) == "full" else (best.get(k) or r.get("scope"))
+        for r in raw:
+            k = f"{r['source']}/{r['kind']}"
+            if r.get("scope") != best[k] or (str(r.get("saved_at") or ""), str(r.get("query_id") or "")) != last[(r["source"], r["kind"], r.get("scope"))]:
+                continue
+            x = lake.setdefault(k, {"scope": r.get("scope"), "query_id": r.get("query_id"), "sql_file": r.get("sql_file"), "rows": [], "n": 0})
+            x["rows"].append(data(r))
+            x["n"] = max(x["n"] + 1, int(r.get("n") or 0))
+        ev["_LAKE"] = lake
+    return ev
 
 
 def load(rs, run, state):
@@ -54,14 +119,22 @@ def load(rs, run, state):
         ev = {}
         for t in TABLES:
             try:
-                cur.execute(f"select * from {runloc}.{t} where run_id = %s", (run_id,))
-            except Exception:
-                if t in OPTIONAL:
+                if t == "ANALYSIS_RESULTS":   # can be large: one summary row per saved result, its latest save only
+                    cur.execute(f"select result_id, any_value(section) section, any_value(purpose) purpose, any_value(sql_file) sql_file, "
+                                f"count(*) result_rows, any_value(query_id) query_id, max(saved_at) saved_at from (select * from {runloc}.{t} "
+                                f"where run_id = %s qualify {_LATEST_R}) group by 1 order by 2, 1", (run_id,))
+                elif t == "CONCLUSIONS":   # current rows only
+                    cur.execute(f"select * from {runloc}.{t} where run_id = %s and superseded_at is null", (run_id,))
+                else:
+                    cur.execute(f"select * from {runloc}.{t} where run_id = %s", (run_id,))
+            except Exception as e:
+                if t in OPTIONAL and (getattr(e, "errno", None) == 2003 or "does not exist" in str(e)):
                     ev[t] = []
                     continue
                 raise
             cols = [c[0].lower() for c in cur.description]
             ev[t] = [{k: _jsonable(v) for k, v in zip(cols, r)} for r in cur.fetchall()]
+        ev["_RESULTS"], ev["_LAKE"] = _result_rows(cur, runloc, run_id, run, ev.get("ANALYSIS_RESULTS"))
         ev["_read_at"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         ev["_source"] = f"{runloc} (run {run_id})"
         if any(ev[t] for t in TABLES):
@@ -69,8 +142,389 @@ def load(rs, run, state):
             snap.write_text(json.dumps(ev, indent=1, default=str))
         return ev
     except Exception as e:   # no connection, no table yet: the last snapshot, and say so
-        print(f"  WARN evidence not read from Snowflake ({type(e).__name__}); using {snap.name if snap.exists() else 'nothing'}")
-        return _read_snapshot(snap)
+        reason = " ".join(str(e).split())[:160] or type(e).__name__
+        print(f"  WARN evidence not read from Snowflake ({type(e).__name__}: {reason}); using {snap.name if snap.exists() else 'nothing'}")
+        ev = _read_snapshot(snap)
+        if ev:
+            ev["_source"] = f"snapshot (stale: {reason})"
+        return ev
+
+
+# the latest save of a result: a re-saved result is not merged with its earlier rows
+_LATEST_R = "query_id = first_value(query_id) over (partition by result_id order by saved_at desc, query_id desc)"
+_LATEST_L = "query_id = first_value(query_id) over (partition by source, kind, scope order by saved_at desc, query_id desc)"
+
+
+def referenced_ids(run):
+    """(R ids, L source/kind ids) referenced on any gate's pages; None when no reference can be found."""
+    if run is None:
+        return None
+    refs = {x for g in RESULT_FILES for x in references(run, g)}
+    if not refs:
+        return None
+    return {i for k, i in refs if k == "R"}, {i for k, i in refs if k == "L"}
+
+
+def _result_rows(cur, runloc, run_id, run=None, summary=None):
+    """The saved rows behind references: {result_id: {query_id, sql_file, purpose, rows, n}} and
+    {source/kind: {scope, query_id, sql_file, rows, n}} (the full scope when both were saved). Rows are read only for
+    results a gate's pages reference (all when none can be found); n, the true row count, for every result."""
+    res, lake = {}, {}
+    want = referenced_ids(run)
+    for s in summary or []:
+        res[s["result_id"]] = {"query_id": s.get("query_id"), "sql_file": s.get("sql_file"), "purpose": s.get("purpose"),
+                               "rows": [], "n": int(s.get("result_rows") or 0)}
+    try:
+        only, args = "", [run_id]
+        if want is not None:
+            ids = sorted(want[0]) or [""]
+            only, args = f" and result_id in ({', '.join(['%s'] * len(ids))})", args + ids
+        cur.execute(f"select result_id, query_id, sql_file, purpose, row_data from {runloc}.ANALYSIS_RESULTS "
+                    f"where run_id = %s{only} qualify seq <= {RESULT_ROWS} and {_LATEST_R} order by result_id, seq", tuple(args))
+        for rid, qid, f, purpose, row in cur.fetchall():
+            r = res.setdefault(rid, {"query_id": qid, "sql_file": f, "purpose": purpose, "rows": [], "n": 0})
+            r["rows"].append(json.loads(row) if isinstance(row, str) else row)
+            r["n"] = max(r["n"], len(r["rows"]))
+    except Exception as e:
+        print(f"  WARN saved analysis results not read ({' '.join(str(e).split())[:160]})")
+    try:
+        cur.execute(f"select source, kind, scope, query_id, sql_file, row_data, n from (select *, count(*) over (partition by source, kind, scope, query_id) n "
+                    f"from {runloc}.LAKE_RESULTS where run_id = %s qualify {_LATEST_L}) "
+                    f"qualify seq <= {RESULT_ROWS} and dense_rank() over (partition by source, kind "
+                    "order by iff(scope = 'full', 0, 1)) = 1 order by source, kind, seq", (run_id,))
+        for src, kind, scope, qid, f, row, cnt in cur.fetchall():
+            r = lake.setdefault(f"{src}/{kind}", {"scope": scope, "query_id": qid, "sql_file": f, "rows": [], "n": int(cnt or 0)})
+            if want is None or f"{src}/{kind}" in want[1]:
+                r["rows"].append(json.loads(row) if isinstance(row, str) else row)
+    except Exception as e:
+        print(f"  WARN saved gap analysis results not read ({' '.join(str(e).split())[:160]})")
+    return res, lake
+
+
+REF = re.compile(r"\{\{([RL]):([^}.#|]+)(?:\.([A-Za-z0-9_]+))?(?:#(rows|\d+))?(?:\|([A-Za-z0-9_]+)=([^}]*))?\}\}")
+
+
+def _fmt(v):
+    if isinstance(v, bool):
+        return "yes" if v else "no"
+    if isinstance(v, str) and re.fullmatch(r"-?\d+(\.\d+)?", v.strip()):   # a number the query cast to text
+        v = float(v) if "." in v else int(v)
+    if isinstance(v, (int, float)):
+        if float(v).is_integer():
+            return f"{int(v):,}"
+        return f"{v:,.4f}".rstrip("0").rstrip(".")
+    return "null" if v is None else str(v)
+
+
+def _upper_rows(r):
+    """The result's rows with upper-case column names, built once per result."""
+    if "_U" not in r:
+        r["_U"] = [{k.upper(): v for k, v in (x or {}).items()} for x in r.get("rows") or []]
+    return r["_U"]
+
+
+def _num(v):
+    try:
+        return float(str(v).strip().replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def _same(a, b):
+    """A KEY=value match: numerically when both sides are numbers, else as text."""
+    x, y = _num(a), _num(b)
+    if x is not None and y is not None:
+        return x == y
+    return str(a).strip() == str(b).strip()
+
+
+def ref_target(m, ev):
+    """(result id for the anchor, saved result or None) of a reference: L references are L-<source>-<kind>."""
+    kind, rid = m.group(1), m.group(2).strip()
+    src = (ev.get("_RESULTS") if kind == "R" else ev.get("_LAKE")) or {}
+    return (rid if kind == "R" else "L-" + rid.replace("/", "-")), src.get(rid)
+
+
+def resolve(m, ev):
+    """(text, query_id, missing): the value a reference points to, or why it is missing."""
+    kind, rid, col, nth, key, val = m.groups()
+    _, r = ref_target(m, ev)
+    if not r:
+        return None, None, f"no saved result {kind}:{rid}"
+    rows = _upper_rows(r)
+    total = max(int(r.get("n") or 0), len(rows))
+    if nth == "0":
+        return None, None, f"{kind}:{rid}#0: rows count from 1"
+    if nth == "rows":
+        if col:
+            return None, None, f"{kind}:{rid}.{col}#rows: #rows is the row count and takes no column"
+        return _fmt(total), r["query_id"], None
+    beyond = f"beyond the {len(rows)} rows loaded (result has {total})"
+    if not col:
+        if not rows:
+            return "(no rows)", r["query_id"], None
+        cols = list(rows[0])
+        esc = lambda v: _fmt(v).replace("|", "\\|").replace("\n", " ")
+        t = "| " + " | ".join(cols) + " |\n|" + "---|" * len(cols) + "\n"
+        t += "".join("| " + " | ".join(esc(x.get(c)) for c in cols) + " |\n" for x in rows[:20])
+        more = f"\n{total - 20} more rows in the Results tab.\n" if total > 20 else ""
+        return "\n" + t + more, r["query_id"], None
+    if key:
+        val = (val or "").strip()
+        rows = [x for x in rows if _same(x.get(key.upper()), val)]
+    i = int(nth) - 1 if nth else 0
+    if i >= len(rows):
+        if total > len(_upper_rows(r)):
+            return None, None, f"{kind}:{rid} {'row with ' + key + '=' + val if key else 'row ' + str(i + 1)} is {beyond}"
+        return None, None, f"{kind}:{rid} has no row {'with ' + key + '=' + val if key else i + 1}"
+    if col.upper() not in rows[i]:
+        return None, None, f"{kind}:{rid} has no column {col.upper()} (it has {', '.join(list(rows[i])[:12])})"
+    return _fmt(rows[i][col.upper()]), r["query_id"], None
+
+
+def marker(qid, rid, sql_file):
+    """The mark after a filled value: the renderer turns it into a link to #res-<anchor>, after escaping."""
+    return f"\x01{qid or ''}\x03{rid}\x03{sql_file or ''}\x02"
+
+
+def fill_refs(md, ev, problems=None):
+    """Each {{R:...}} / {{L:...}} replaced by its saved value, marked with the query id; a missing one is marked and listed."""
+    md = md or ""
+
+    def sub(m):
+        text, qid, missing = resolve(m, ev or {})
+        line = md[md.rfind("\n", 0, m.start()) + 1:m.start()]
+        if not missing and text.startswith("\n") and line.lstrip().startswith("|"):
+            missing = f"whole-result reference inside a table row: {m.group(0)}"
+        if missing:
+            if problems is not None:
+                problems.append(missing)
+            return f"⚠ {missing}"
+        rid, r = ref_target(m, ev or {})
+        mark = marker(qid, rid, r.get("sql_file"))
+        if text.startswith("\n"):
+            return text + f"\nSaved result {rid}{mark}\n"
+        return text + mark
+    return REF.sub(sub, md)
+
+
+ID_LIKE = re.compile(r"\b(?:20\d{6}|\d{4}-\d{2}-\d{2}"                                   # dates
+                     r"|(?:DD|DQ|HG|L|H|X|C)-\d+[a-z]?|E\d\d|R\d+|Q\d+|A\d+[a-z]?|S\d+|D\d[a-z]?"   # ids with a known prefix
+                     r"|(?i:gate|section|tab)\s+\d{1,2}"                                 # a gate or section by number
+                     r"|\w*_\w*|[a-z_]*\d+[a-z_]*\.sql)\b")                             # snake_case names and sql files
+STATUS_WORDS = re.compile(r"\b(CONFIRMED|REFUTED|PARTIAL)\b")
+
+
+def _bare(text):
+    """The text with what is not a measured number removed: references, code spans, links' targets, tags, ids, dates."""
+    s = REF.sub(" ", text)
+    s = re.sub(r"`[^`]*`", " ", s)                       # SQL and names in code spans
+    s = re.sub(r"\]\([^)]*\)", "]", s)                   # link targets
+    s = re.sub(r"<[^>]+>|https?://\S+", " ", s)          # anchors, tags, urls
+    return ID_LIKE.sub(" ", s)
+
+
+def untraced(md, assumptions=False):
+    """Typed numbers on a results page (not an id, date, file or reference), in table cells and in prose (paragraphs,
+    list items, card lines): each is a number with no saved result. In an assumptions table (assumptions=True, or a
+    header naming the assumption) a typed CONFIRMED / REFUTED / PARTIAL in the Status column is one too."""
+    out = []
+    head, fence = None, False
+    for line in (md or "").splitlines():
+        s = line.strip()
+        if s.startswith(("```", "~~~")):
+            fence = not fence
+            continue
+        if fence or not s or s.startswith("#"):
+            head = None if not s.startswith("|") else head
+            continue
+        if s.startswith("|") and s.endswith("|"):
+            if re.match(r"^\|[\s:|-]+\|$", s):
+                continue
+            masked = REF.sub("REF", s)   # a reference may contain | (KEY=value): mask it before splitting cells
+            cells = [c.strip() for c in re.split(r"(?<!\\)\|", masked[1:-1])]
+            if head is None:
+                head = cells
+                continue
+            label = re.sub(r"<[^>]+>", "", cells[0])[:40]
+            for j, c in enumerate(cells):
+                if j == 0 and head and head[0] in ("#", "") and re.fullmatch(r"\d{1,3}", c):
+                    continue   # the row's number
+                if re.search(r"\d", _bare(c.replace("REF", " "))):
+                    out.append(f"{label}: {c[:60]}")
+                hj = head[j] if j < len(head) else ""
+                if (hj.lower() == "status" and (assumptions or any("assumption" in h.lower() for h in head))
+                        and STATUS_WORDS.search(REF.sub(" ", c.replace("REF", " ")))):
+                    out.append(f"{label}: typed status {c[:60]}")
+            continue
+        head = None
+        s = re.sub(r"^(?:>\s*)?(?:[-*+]|\d+[.)])\s+", "", s)   # a list marker is not a number
+        if re.search(r"\d", _bare(s)):
+            out.append(f"{s[:40]}: {s[:60]}")
+    return out
+
+
+RESULT_FILES = {   # files whose tables and prose hold measured numbers: each number is a reference, never typed
+    "scope": ["analysis/view_ranking.md", "gates/details/01_scope.md"],
+    "framework": ["analysis/framework_rationale.md", "framework_rationale.md"],
+    "design": ["analysis/assumptions.md", "analysis/rules.md", "analysis/dq_baseline.md", "analysis/findings.md",
+               "design/design_decisions.md",  "gates/details/02_design.md"],
+    "build": ["gates/details/03_build.md"],
+    "parity": ["design/parity_ledger.md", "gates/details/04_parity.md"],
+    "serve_govern": ["gates/details/05_serve_govern.md"],
+}
+RESULT_FILES["conventions"] = RESULT_FILES["framework"]       # the simplified gate names
+RESULT_FILES["proof"] = RESULT_FILES["build"] + RESULT_FILES["parity"]
+RESULT_FILES["release"] = RESULT_FILES["serve_govern"]
+
+
+def untraced_files(run, gate=None):
+    """{file: [typed numbers]} for the results files of one gate (or all), and its card."""
+    out = {}
+    gates = [gate] if gate else list(RESULT_FILES)
+    for g in gates:
+        files = list(RESULT_FILES.get(g, [])) + [str(p.relative_to(run)) for p in (run / "gates").glob(f"[0-9][0-9]_{g}.md")]
+        for f in files:
+            p = run / f
+            if p.exists():
+                xs = untraced(p.read_text(), assumptions=f.endswith("assumptions.md"))
+                if xs:
+                    out[f] = xs
+    return out
+
+
+def references(run, gate):
+    """Every result reference in a gate's files: [(kind R|L, id)]."""
+    refs = set()
+    files = list(RESULT_FILES.get(gate, [])) + [str(p.relative_to(run)) for p in (run / "gates").glob(f"[0-9][0-9]_{gate}.md")]
+    for f in files:
+        p = run / f
+        if p.exists():
+            refs |= {(m.group(1), m.group(2).strip()) for m in REF.finditer(p.read_text())}
+    return sorted(refs)
+
+
+def results_md(ev):
+    """The Results tab: every saved result of the run, by section, with its query id; then the gap analysis results."""
+    R = ev.get("ANALYSIS_RESULTS") or []
+    out = ""
+    if R:
+        out += "### Analysis results (RUN.ANALYSIS_RESULTS)\n" + table(
+            ["Section", "Result", "What it shows", "Rows", "Query file", "Query id"],
+            [[r["section"], f"`{r['result_id']}`", r.get("purpose") or "", n(r["result_rows"]), r.get("sql_file") or "",
+              f"`{r.get('query_id') or ''}`"] for r in R])
+    L = ev.get("_LAKE") or {}
+    if L:
+        out += "### Gap analysis results (RUN.LAKE_RESULTS)\n" + table(
+            ["Source", "Kind", "Scope", "Rows", "Query file", "Query id"],
+            [[k.split("/")[0], k.split("/")[1], v["scope"], n(v.get("n") or len(v["rows"])), v["sql_file"], f"`{v['query_id']}`"] for k, v in sorted(L.items())])
+    return out
+
+
+def res_anchor(rid):
+    """The anchor of a saved result on the Results tab: #res-<anchor>."""
+    return re.sub(r"[^A-Za-z0-9_-]", "-", str(rid))
+
+
+def _rests_on(v):
+    if isinstance(v, str):
+        try:
+            v = json.loads(v)
+        except ValueError:
+            return []
+    return [x for x in v or [] if isinstance(x, dict)]
+
+
+def conclusions_md(ev):
+    """RUN.CONCLUSIONS (current rows): each conclusion, who decided it and the saved results it rests on."""
+    C = sorted([r for r in ev.get("CONCLUSIONS") or [] if not r.get("superseded_at")], key=lambda r: str(r.get("conclusion_id")))
+    if not C:
+        return ""
+    rows, bare = [], []
+    for r in C:
+        links = []
+        for x in _rests_on(r.get("rests_on")):
+            k = str(x.get("kind") or x.get("KIND") or "R").upper()
+            i = str(x.get("id") or x.get("ID") or "")
+            rid = i if k == "R" or i.startswith("L-") else "L-" + i.replace("/", "-")
+            col = x.get("column") or x.get("COLUMN")
+            links.append(f"[{rid}{'.' + col if col else ''}](#res-{res_anchor(rid)})")
+        if not links:
+            bare.append(r["conclusion_id"])
+        rows.append([f"<a id='c-{r['conclusion_id']}'></a>{r['conclusion_id']}", r.get("kind") or "", r.get("statement") or "",
+                     r.get("status") or "", r.get("decided_by") or "", ", ".join(links) or "⚠ rests on no saved result", r.get("gate") or ""])
+    return ("### Conclusions (RUN.CONCLUSIONS)\n" + table(["Id", "Kind", "Statement", "Status", "Decided by", "Rests on", "Gate"], rows)
+            + (f"Resting on no saved result: {', '.join(bare)}.\n" if bare else ""))
+
+
+def evidence_queries_md(ev):
+    """RUN.EVIDENCE_QUERIES: every evidence query of the run, its file and query id."""
+    Q = sorted(ev.get("EVIDENCE_QUERIES") or [], key=lambda r: str(r.get("evidence_id")))
+    if not Q:
+        return ""
+    return "### Evidence queries (RUN.EVIDENCE_QUERIES)\n" + table(
+        ["Id", "Section", "Purpose", "Query file", "Query id"],
+        [[f"<a id='ev-{r['evidence_id']}'></a>{r['evidence_id']}", r.get("section") or "", r.get("purpose") or "", r.get("sql_file") or "",
+          f"`{r.get('query_id') or ''}`"] for r in Q])
+
+
+def lake_detail_md(ev):
+    """The gap analysis findings beyond readiness: how each source was compared, the filters and amounts missing,
+    the logic found in the data, and every hypothesis with its verdict."""
+    L = ev.get("_LAKE") or {}
+    S = {r["source"]: r for r in ev.get("LAKE_SOURCES") or []}
+    by = lambda kind: {k.split("/")[0]: v for k, v in L.items() if k.endswith("/" + kind)}
+    out = ""
+    if S:
+        imp = by("rows_impact")
+        rows = []
+        for src, r in S.items():
+            i = ({k.upper(): v for k, v in (imp.get(src) or {}).get("rows", [{}])[0].items()} if imp.get(src) else {})
+            rows.append([sname(src), r.get("compared_on") or "—", n(i.get("LANDING_ROWS")), n(i.get("LANDING_ONLY_ROWS")),
+                         gbp(i.get("LANDING_ONLY_AMOUNT")) if i.get("MEASURE") else "—", r["status"]])
+        out += "### How each source was compared\n" + table(
+            ["Source", "Compared on", "Landing rows compared", "Missing from the lake", "Amount missing", "Status"], rows)
+        out += ("A sample (three business dates, a key slice) can find a gap; only the full history clears a source for the lake.\n")
+    flt = by("rows_filter")
+    fr = [[sname(src), x.get("LANDING_COL"), _fmt(x.get("VALUE")), n(x.get("LANDING_ONLY_ROWS")), f"{float(x.get('SHARE_OF_ALL_MISSING') or 0):.0%}"]
+          for src, v in flt.items() for x in ({k.upper(): w for k, w in y.items()} for y in v["rows"][:5])]
+    if fr:
+        out += "### What the missing rows have in common (the likely filter)\n" + table(
+            ["Source", "Landing column", "Value", "Rows missing", "Share of the missing rows"], fr)
+    lk, fm, cd = by("explain_lookup"), by("explain_formula"), by("explain_condition")
+    er = []
+    for src, v in lk.items():
+        for x in ({k.upper(): w for k, w in y.items()} for y in v["rows"]):
+            er.append([sname(src), x.get("LANDING_COL"), f"lookup on {x.get('LAKE_COL')} ({n(x.get('X_VALUES'))} values)", x.get("VERDICT"), f"{float(x.get('PURITY') or 0):.2%}"])
+    for src, v in fm.items():
+        for x in ({k.upper(): w for k, w in y.items()} for y in v["rows"]):
+            if x.get("FORMULA"):
+                er.append([sname(src), x.get("LANDING_COL"), f"formula {x.get('FORMULA')}", x.get("VERDICT"), f"{float(x.get('COVERAGE') or 0):.2%}"])
+    for src, v in cd.items():
+        for x in ({k.upper(): w for k, w in y.items()} for y in v["rows"]):
+            if x.get("VERDICT") == "SPLITS":
+                er.append([sname(src), x.get("LANDING_COL"), f"depends on {x.get('COND_COL')}" + (f" (differs for {x.get('VALUES_WHERE_DIFFERENT')})" if x.get("VALUES_WHERE_DIFFERENT") else ""), "SPLITS", ""])
+    if er:
+        out += "### The load's logic, found in the data\n" + table(["Source", "Landing column", "Finding", "Verdict", "Coverage"], er)
+        out += "Each finding is a lead; it becomes a rule only when its hypothesis is confirmed (below).\n"
+    hy = by("hypothesis")
+    hr = [[sname(src), x.get("HYPOTHESIS"), x.get("LANDING_COL"), x.get("SOURCE_OF_RULE"), f"{n(x.get('MATCHED'))} of {n(x.get('N'))}", x.get("VERDICT")]
+          for src, v in hy.items() for x in ({k.upper(): w for k, w in y.items()} for y in v["rows"])]
+    if hr:
+        out += "### Hypotheses tested on the data\n" + table(["Source", "Hypothesis", "Landing column", "From", "Reproduced", "Verdict"], hr)
+        out += "From: abinitio (the load's own transform), reference (a reference table), agent (read from the results above).\n"
+    return out
+
+
+def gap_register_md(ev):
+    """The gap register from RUN.LAKE_GAPS, each gap with the saved results behind it."""
+    G = ev.get("LAKE_GAPS") or []
+    if not G:
+        return ""
+    return "### Gap register (RUN.LAKE_GAPS)\n" + table(
+        ["Gap", "Source", "Type", "Landing", "Lake", "Evidence", "Results", "Effect", "Fix or rule", "Owner"],
+        [[g["gap_id"], sname(g["source"]), g["gap_type"], g.get("landing") or "", g.get("lake_column") or "none", g.get("evidence") or "",
+          g.get("results") or "", g["effect"], g.get("fix_or_rule") or "", g.get("fix_owner") or ""] for g in G])
 
 
 def gbp(v, short=False):
@@ -87,6 +541,18 @@ KIND_TITLE = {"feed": "Landing feeds (read-only)", "job": "Batch jobs", "mart": 
               "view": "Consumer views reports read"}
 
 
+def report_readers(ev):
+    """Names that mark a view as read by a report: the report tools and reports in RUN.REPORT_MIGRATION and the REPORT
+    nodes of RUN.ESTATE_LINEAGE. Empty when neither is recorded (then every view counts as read)."""
+    names = set()
+    for r in ev.get("REPORT_MIGRATION") or []:
+        names |= {str(r.get(k)) for k in ("tool", "report_id", "report_name") if r.get(k)}
+    for r in ev.get("ESTATE_LINEAGE") or []:
+        if r.get("to_layer") == "REPORT":
+            names.add(str(r["to_object"]))
+    return names or {""}
+
+
 def today_md(ev):
     """The legacy estate as it runs today, one table per kind, then what is wrong with it."""
     R = sorted(ev.get("ESTATE_INVENTORY") or [], key=lambda r: r["seq"])
@@ -96,12 +562,13 @@ def today_md(ev):
     for kind, title in KIND_TITLE.items():
         rows = [r for r in R if r["kind"] == kind]
         if kind == "view":
-            helper = [r for r in rows if not any(t in str(r["feeds_into"]) for t in ("BO ", "Tableau", "Excel"))]
+            read = report_readers(ev)
+            helper = [r for r in rows if not any(t and t in str(r["feeds_into"]) for t in read)]
             rows = [r for r in rows if r not in helper]
         if not rows:
             continue
         if kind == "job":
-            body = table(["Job", "What it does", "Statements (2026-12-02)", "Writes"],
+            body = table(["Job", "What it does", f"Statements ({business_date(ev) or 'business date'})", "Writes"],
                          [[r["object_name"].replace("CMA_LQMI_", ""), r["what_it_does"], n(r["row_count"]), r["feeds_into"]] for r in rows])
         elif kind == "view":
             vname = lambda r: r["object_name"].split(".", 1)[-1] + (" (" + r["object_name"].split(".")[0].split("_")[-1] + ")" if r["object_name"].split(".")[0].endswith(("_BI", "_RFB")) else "")
@@ -139,8 +606,10 @@ def lineage_md(ev):
             + source_line(ev, "E10"))
 
 
-def trace_md(ev, report="LQ03"):
-    R = [r for r in ev.get("REPORT_TRACE") or [] if r["report_id"] == report]
+def trace_md(ev, report=None):
+    T = sorted(ev.get("REPORT_TRACE") or [], key=lambda r: r.get("seq") or 0)
+    report = report or (T[0]["report_id"] if T else None)
+    R = [r for r in T if r["report_id"] == report]
     if not R:
         return ""
     path = {s: [r for r in sorted(R, key=lambda x: x["seq"]) if r["part"] == "path" and r["side"] == s] for s in ("today", "new")}
@@ -158,23 +627,13 @@ def trace_md(ev, report="LQ03"):
 
 
 def model_notes_md(ev):
-    """What the drawn model means: grain, keys, how facts meet versioned dimensions. From the facts the evidence measured."""
+    """What the evidence measured about the drawn model: keys and versions of the dimensions, rows on the business date."""
     F = facts(ev)
-    if "dim_account_keys" not in F:
+    keys = [k for k in ("rows_new_bd", "dim_account_keys", "dim_account_versions") if k in F]
+    if not keys:
         return ""
-    return ("### How to read the model\n"
-            + table(["Question", "Answer", "Measured"], [
-                ["What is one row of the balance fact?", "One account on one business date (key: business_date, account_sk).",
-                 f"{fact(F, 'rows_new_bd')} accounts on the business date"],
-                ["Is account_sk stable over time?", "Yes: one key per source account (source system + account id), kept across versions.",
-                 f"{fact(F, 'dim_account_keys')} keys over {fact(F, 'dim_account_versions')} account versions"],
-                ["How does a daily fact pick the account, product or customer version?",
-                 "It joins the dimension on its key with the business date between valid_from_date and valid_to_date.", "dbt relationship tests (as-at)"],
-                ["Where does legal entity come from?", "From the account version valid on the date, copied onto the fact so row access can use it.", "row access binds to the fact"],
-                ["Why do balances join on the account id, not account_sk?",
-                 "To copy legacy: LMS pool accounts take the CBA balance with the same id. A join on account_sk lost those balances (L-05).",
-                 "parity: balances equal to the penny"],
-            ]) + source_line(ev, "E07"))
+    return ("### The model, measured\n" + table(["Measure", "Value"], [[F[k].get("label") or k, fact(F, k)] for k in keys])
+            + source_line(ev, "E07"))
 
 
 def principles_md(ev):
@@ -260,12 +719,80 @@ def design_lineage_mmd(ev):
     return "\n".join(g)
 
 
+TODAY_LAYERS = [("FEED", "Landing feeds"), ("JOB", "Batch jobs"), ("STAGING", "Staging tables"), ("MART", "Marts"),
+                ("VIEW", "Consumer views"), ("REPORT", "Reports")]
+
+
+def _flow(edges, layers, prefix, solid=lambda r: True):
+    """A table-level flowchart: one box per table, a column per layer, every edge."""
+    nid = lambda layer, obj: re.sub(r"\W", "_", f"{prefix}{layer}_{obj}")
+    nodes = {}
+    for r in edges:
+        nodes.setdefault(r["from_layer"], {})[r["from_object"]] = 1
+        nodes.setdefault(r["to_layer"], {})[r["to_object"]] = 1
+    g = []
+    for layer, title in layers:
+        if layer not in nodes:
+            continue
+        g.append(f'  subgraph {prefix}L_{layer}["{title}"]')
+        g.append("    direction TB")
+        shape = {"CONTRACT": ("[[", "]]"), "REPORT": ("([", "])"), "JOB": ("{{", "}}")}.get(layer, ("[", "]"))
+        g += [f'    {nid(layer, o)}{shape[0]}"{o}"{shape[1]}' for o in nodes[layer]]
+        g.append("  end")
+    for r in edges:
+        g.append(f"  {nid(r['from_layer'], r['from_object'])} {'-->' if solid(r) else '-.->'} {nid(r['to_layer'], r['to_object'])}")
+    return g, nid
+
+
+def today_lineage_mmd(ev):
+    """Today's estate at table level, from RUN.ESTATE_LINEAGE: feed -> batch job -> staging -> mart -> view -> report."""
+    R = sorted(ev.get("ESTATE_LINEAGE") or [], key=lambda r: r["seq"])
+    if not R:
+        return ""
+    g, _ = _flow(R, TODAY_LAYERS, "t")
+    return "\n".join(['%%{init: {"flowchart": {"useMaxWidth": false, "nodeSpacing": 16, "rankSpacing": 70}}}%%', "flowchart LR"] + g)
+
+
+def end_to_end_mmd(ev):
+    """Today and the product in one table-level picture. Both start at the same landing feeds and end at the same reports:
+    today's batch path (jobs, marts, views) and the designed path (FDP to semantic view) run between them."""
+    T = sorted(ev.get("ESTATE_LINEAGE") or [], key=lambda r: r["seq"])
+    D = sorted(ev.get("DESIGN_LINEAGE") or [], key=lambda r: r["seq"])
+    if not (T and D):
+        return ""
+    fix = lambda l: "LANDING" if l == "FEED" else (l if l in ("LANDING", "REPORT") else "T_" + l)
+    T = [{**r, "from_layer": fix(r["from_layer"]), "to_layer": fix(r["to_layer"]), "added_at": "today"} for r in T]
+    layers = ([("LANDING", "Landing feeds (both paths)")]
+              + [("T_" + l, "Today · " + t) for l, t in TODAY_LAYERS if l not in ("FEED", "REPORT")]
+              + [(l, "New · " + t) for l, t in LINEAGE_LAYERS if l not in ("LANDING", "REPORT")]
+              + [("REPORT", "Reports (both paths)")])
+    g, _ = _flow(T + D, layers, "e", solid=lambda r: r["added_at"] in ("today", "gate 02"))
+    return "\n".join(['%%{init: {"flowchart": {"useMaxWidth": false, "nodeSpacing": 14, "rankSpacing": 60}}}%%', "flowchart LR"] + g)
+
+
+def er_from_models(models, rels):
+    """erDiagram with attributes: models = {name: [(column, type, PK|FK|"", comment)]}, rels = [(parent, child, label)]."""
+    ty = lambda t: re.sub(r"[^A-Za-z0-9_]", "_", str(t or "string").split("(")[0].lower()) or "string"
+    g = ["erDiagram"]
+    for n, cols in models.items():
+        g.append(f"    {re.sub(chr(92) + 'W', '_', n)} {{")
+        for c, t, k, note in cols:
+            g.append(f'        {ty(t)} {re.sub(chr(92) + "W", "_", c)}{" " + k if k else ""}' + (f' "{str(note)[:40].replace(chr(34), chr(39))}"' if note else ""))
+        g.append("    }")
+    for parent, child, label in rels:
+        g.append(f'    {re.sub(chr(92) + "W", "_", parent)} ||--o{{ {re.sub(chr(92) + "W", "_", child)} : "{label}"')
+    return "\n".join(g)
+
+
 def design_lineage_note(ev):
     R = ev.get("DESIGN_LINEAGE") or []
-    late = sorted({r["to_object"] for r in R if r["added_at"] != "gate 02" and r["to_layer"] == "CONTRACT"})
+    late = [f"{r['from_object']} → {r['to_object']} ({r['added_at']})" for r in sorted(R, key=lambda r: r.get("seq") or 0)
+            if r["added_at"] != "gate 02"]
+    open_ex = sorted(r["exception_id"] for r in ev.get("EXCEPTIONS") or [] if r.get("status") == "open")
     feeds = len({r["from_object"] for r in R if r["from_layer"] == "LANDING"})
     return (f"Every one of the {feeds} landing feeds to the reports, as designed at gate 02. Solid lines: approved at gate 02. "
-            + (f"Dashed lines: added in the build because the domain cannot read FDP: {', '.join(late)} (exception X-02). " if late else "")
+            + (f"Dashed lines, added after gate 02: {'; '.join(late)}. " if late else "")
+            + (f"Open exceptions: {', '.join(open_ex)}. " if open_ex else "")
             + "Every object shown was found in Snowflake after the build (evidence E13).")
 
 
@@ -393,10 +920,10 @@ def yes(b):
 
 
 def source_line(ev, *ids):
-    """A short evidence pointer; query ids and files are in the run's evidence log (RUN.EVIDENCE_QUERIES, tab 06 Audit)."""
+    """The evidence behind a table: 'E09 · <sql_file> · query <qid>', each linking to its row of the evidence log (#ev-E09)."""
     q = {r["evidence_id"]: r for r in ev.get("EVIDENCE_QUERIES") or []}
-    bits = [i for i in ids if i in q]
-    return ("*Evidence " + ", ".join(bits) + ", measured in Snowflake.*\n") if bits else ""
+    bits = [f"[{i} · {q[i].get('sql_file') or '—'} · query {q[i].get('query_id') or '—'}](#ev-{i})" for i in ids if i in q]
+    return ("*Evidence: " + "; ".join(bits) + ".*\n") if bits else ""
 
 
 def business_date(ev):
@@ -578,8 +1105,17 @@ def snapshot_sql(rs, run_id):
     """One query returning this run's evidence as one JSON object, for when the renderers cannot log in: the agent runs
     it with the SQL tool and saves the value as <RUN>/evidence/snapshot.json."""
     runloc = location(rs, None, "run")
-    parts = [f"'{t}', (select coalesce(array_agg(object_construct(*)), array_construct()) from {runloc}.{t} where run_id = '{run_id}')"
-             for t in TABLES]
+    parts = [f"'{t}', (select coalesce(array_agg(object_construct(*)), array_construct()) from {runloc}.{t} where run_id = '{run_id}'"
+             + (" and superseded_at is null" if t == "CONCLUSIONS" else "") + ")"
+             for t in TABLES if t != "ANALYSIS_RESULTS"]
+    parts.append(f"'ANALYSIS_RESULTS_ROWS', (select coalesce(array_agg(object_construct('result_id', result_id, 'section', section, "
+                 f"'purpose', purpose, 'sql_file', sql_file, 'query_id', query_id, 'saved_at', to_varchar(saved_at), 'n', n, 'row_data', row_data)) "
+                 f"within group (order by result_id, seq), array_construct()) from (select *, count(*) over (partition by result_id) n "
+                 f"from {runloc}.ANALYSIS_RESULTS where run_id = '{run_id}' qualify {_LATEST_R}) where seq <= {RESULT_ROWS})")
+    parts.append(f"'LAKE_RESULTS_ROWS', (select coalesce(array_agg(object_construct('source', source, 'kind', kind, 'scope', scope, "
+                 f"'sql_file', sql_file, 'query_id', query_id, 'saved_at', to_varchar(saved_at), 'n', n, 'row_data', row_data)) "
+                 f"within group (order by source, kind, seq), array_construct()) from (select *, count(*) over (partition by source, kind, scope) n "
+                 f"from {runloc}.LAKE_RESULTS where run_id = '{run_id}' qualify {_LATEST_L}) where seq <= {RESULT_ROWS})")
     return ("select object_construct(" + ",\n  ".join(parts) +
             f",\n  '_read_at', to_varchar(current_timestamp()), '_source', '{runloc} (run {run_id}, SQL tool)') as snapshot")
 

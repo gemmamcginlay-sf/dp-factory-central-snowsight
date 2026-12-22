@@ -3,6 +3,8 @@
 -- <GOV> is governance.schema (default <factory db>.GOVERNANCE, created by assets/bootstrap/factory.sql).
 -- Part A runs in section 03 (the build sets these tags). Part B runs in section 05, after gate 05 shows its bodies.
 -- Skip any object the estate file lists under governance.use (an existing central object): bind that one instead.
+alter session set statement_timeout_in_seconds = <timeout seconds, e.g. 600>;
+alter session set query_tag = 'dpf:<run id>:<03 or 05>:governance_objects.sql';
 
 -- ---------------------------------------------------------------- A. tags (section 03)
 create tag if not exists <GOV>.DATA_PRODUCT comment = 'dp-factory: data product the object belongs to';

@@ -23,7 +23,7 @@ It runs **as a sub-agent**, so it starts with no context. The prompt below gives
 
 | Where | Mode | Checks |
 |---|---|---|
-| Section 03, step 10, before gate 03 (project deployed and compiled) | `structural` | requirements checklist, structural completeness, pattern completeness, YAML completeness, compiles. **No data checks**: nothing is built yet |
+| Section 03, step 10, before the proof gate (project deployed and compiled) | `structural` | requirements checklist, structural completeness, pattern completeness, YAML completeness, compiles. **No data checks**: nothing is built yet |
 | Section 04, step 4, after build and parity tests, before failures are explained | `full` | all of the above, plus reconciliation, dimension completeness, downstream propagation, semantic spot-checks, data integrity |
 
 Run it once per mode, and again only after a model change it didn't make itself.
@@ -62,7 +62,7 @@ Use `build --select <models>`, never an unselected build. Do not run tag:legacy_
 Business date: <business date> (from <clock>; never current_date).
 
 Data checks (full mode only), using aggregates only (counts, sums, min/max, EXCEPT counts; no row values):
-- landing -> FDP -> shared BDP -> domain BDP, and BDP against the legacy view: row counts per business date, distinct keys, and the sum of <measures>;
+- landing -> FDP -> shared BDP -> domain BDP, and BDP against the legacy view as captured in `<loc.run>.LEGACY_BASELINE` for the parity dates (never the live legacy view): row counts per business date, distinct keys, and the sum of <measures>;
   every drop or gain must be explained by a rule (dedupe, rejects, scope);
 - dimension completeness: every code in the landing reference data appears downstream, or is in a _rejects model;
 - dates: every business date the estate's clock has closed (<business_date_clock> where <status> = <closed value>)
@@ -88,7 +88,7 @@ Return:
 ## After it returns
 
 - Re-run any check whose result you will put on a card, under the factory connection. **The agent's report is evidence to confirm, not the record.**
-- **Every model change the agent made is re-checked in the data before the gate:** a changed join, key or filter needs a row count and sum compared with the legacy view (or the parity test) under the factory connection. A structural "fix" that changes a legacy join key is a finding to confirm, not an accepted change.
+- **Every model change the agent made is re-checked in the data before the gate:** a changed join, key or filter needs a row count and sum compared with `LEGACY_BASELINE` (or the parity test) under the factory connection. A structural "fix" that changes a legacy join key is a finding to confirm, not an accepted change.
 - **Legacy join keys are requirements.** Say in the prompt which joins copy the legacy batch on purpose (for example an id-only join across sources) and that the agent must not change them.
-- Any finding marked "needs gate", and any model change it made, goes on the gate card's decisions; the full checklist goes in the gate's details file (gate 03 structural, gate 04 full, with ledger rows for "legacy behaviour").
+- Any finding marked "needs gate", and any model change it made, goes on the gate card's decisions; the full checklist goes in the gate's details file (the proof gate: structural and full, with ledger rows for "legacy behaviour").
 - NOT VERIFIED with open errors blocks the gate's approval, the same as an error-severity test.

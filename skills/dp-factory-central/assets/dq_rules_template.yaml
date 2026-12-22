@@ -1,4 +1,4 @@
-# dp-factory data quality rules: written at the end of section 02 to <RUN>/analysis/dq_rules.yaml, approved at gate 02.
+# dp-factory data quality rules: written at the end of section 02 to <RUN>/analysis/dq_rules.yaml, approved at the design gate.
 # One rule per assumption, legacy rule or data-quality recommendation the product must keep true.
 #   - Every rule is a dbt test (build_test: true): it runs in every build and can stop it. Section 03 writes it with meta.dq_id.
 #   - `today` is what the rule measures on the legacy estate now (section 02 query, or the ad-hoc system DMF), so the reader
@@ -10,7 +10,13 @@
 #       alert            notify someone when it breaks between builds
 #       circuit_breaker  suspend a downstream task when it breaks
 #       non_dbt_writer   something other than dbt writes the table
-# Changing a threshold or a where after gate 02 needs a gate.
+# Changing a threshold or a where after the design gate needs a gate.
+# Evidence and thresholds are result references, never typed numbers (references/evidence.md):
+#   - `evidence` names the saved result the rule was measured on (`{{R:<result_id>.<COLUMN>}}`, e.g. the assumption
+#     row or the dq_baseline row); `today` and the threshold basis are references to that result's columns.
+#   - each rule is a `dq_rule` conclusion in RUN.CONCLUSIONS (conclusion_id = the DQ id, rests_on = the evidence result).
+#   - a threshold or `where` changed at a later gate is a new conclusion row superseding the old one; its reasoning names
+#     the gate decision id. The YAML is then updated with `run_state.py set` or the editor.
 rules:
   - id: DQ-01
     from: A1a                               # assumption id, legacy rule R<n>, DD-<n>, or "recommended" (data-quality monitor-recommendations)
